@@ -392,9 +392,23 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
   );
 
   if (!aiSettings?.enabled) {
+    const openAISettings = () => {
+      const {
+        setSettingsDialogBookKey,
+        setRequestedPanel,
+        setSettingsDialogOpen,
+      } = useSettingsStore.getState();
+      setSettingsDialogBookKey(bookKey);
+      setRequestedPanel('AI');
+      setSettingsDialogOpen(true);
+    };
+
     return (
-      <div className='flex h-full items-center justify-center p-4'>
+      <div className='flex h-full flex-col items-center justify-center gap-4 p-4'>
         <p className='text-muted-foreground text-sm'>{_('Enable AI in Settings')}</p>
+        <Button type='button' onClick={openAISettings}>
+          {_('AI Assistant')} {_('Settings')}
+        </Button>
       </div>
     );
   }
