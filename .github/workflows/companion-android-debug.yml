@@ -1,0 +1,91 @@
+name: Companion Android APK (debug)
+
+on:
+  push:
+    branches:
+      - companion
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: companion-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out source and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android NDK
+        run: sdkmanager 'ndk;28.2.13676358'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare PDF.js vendor assets
+        run: pnpm --filter @readest/readest-app setup-vendors
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/readest-app/src-tauri
+
+      - name: Configure frontend
+        run: |
+          echo 'NEXT_PUBLIC_APP_PLATFORM=tauri' >> .env.local
+          cp .env.local apps/readest-app/.env.local
+
+      - name: Compile Android debug APK
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        run: |
+          cd apps/readest-app
+          rm -rf src-tauri/gen/android
+          pnpm tauri android init
+          pnpm tauri icon ../../data/icons/readest-book.png
+          git restore .
+          pnpm tauri android build --debug --target aarch64
+          mkdir -p ../../build-artifacts
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*-debug.apk' | head -n 1)
+          test -n "$APK" && test -f "$APK"
+          cp "$APK" ../../build-artifacts/Readest-Companion-arm64-debug.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: readest-companion-android-arm64-debug
+          path: build-artifacts/Readest-Companion-arm64-debug.apk
+          if-no-files-found: error
+          retention-days: 7
