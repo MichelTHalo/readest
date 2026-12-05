@@ -405,9 +405,9 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
 
     return (
       <div className='flex h-full flex-col items-center justify-center gap-4 p-4'>
-        <p className='text-muted-foreground text-sm'>{_('Enable AI in Settings')}</p>
+        <p className='text-muted-foreground text-sm'>AI is not configured in Companion Beta 0.4</p>
         <Button type='button' onClick={openAISettings}>
-          {_('AI Assistant')} {_('Settings')}
+          Open AI settings
         </Button>
       </div>
     );
