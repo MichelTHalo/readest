@@ -324,11 +324,12 @@ export async function* chatWithChatGPTPlan(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let completed = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
       let boundary: number;
       while ((boundary = buffer.indexOf('\n\n')) >= 0) {
         const event = buffer.slice(0, boundary);
@@ -340,12 +341,17 @@ export async function* chatWithChatGPTPlan(
           let parsed: { type?: string; delta?: string; response?: { error?: { message?: string } }; message?: string };
           try { parsed = JSON.parse(json); } catch { continue; }
           if (parsed.type === 'response.output_text.delta' && parsed.delta) yield parsed.delta;
+          if (parsed.type === 'response.completed') completed = true;
+          if (parsed.type === 'response.incomplete') {
+            throw new Error('ChatGPT ended with an incomplete response. Try again.');
+          }
           if (parsed.type === 'response.failed' || parsed.type === 'error') {
             throw new Error(parsed.response?.error?.message ?? parsed.message ?? 'ChatGPT could not complete this request');
           }
         }
       }
     }
+    if (!completed) throw new Error('ChatGPT response stream ended before completion');
   } finally {
     reader.releaseLock();
   }
