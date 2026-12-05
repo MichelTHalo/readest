@@ -81,6 +81,7 @@ const AIAssistantChat = ({
   bookTitle,
   authorName,
   currentPage,
+  readingExcerpt,
   backend,
   sourceStore,
   currentTurnId,
@@ -93,6 +94,7 @@ const AIAssistantChat = ({
   bookTitle: string;
   authorName: string;
   currentPage: number;
+  readingExcerpt: string;
   backend: RetrievalBackend;
   sourceStore: ReedySourceStore;
   currentTurnId: string | null;
@@ -114,6 +116,7 @@ const AIAssistantChat = ({
     bookTitle,
     authorName,
     currentPage,
+    readingExcerpt,
     backend,
     sourceStore,
     onTurnStart: setCurrentTurnId,
@@ -127,6 +130,7 @@ const AIAssistantChat = ({
       bookTitle,
       authorName,
       currentPage,
+      readingExcerpt,
       backend,
       sourceStore,
       onTurnStart: setCurrentTurnId,
@@ -331,6 +335,29 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
   const currentPage = progress?.pageinfo?.current ?? 0;
   const aiSettings = settings?.aiSettings;
 
+  // Current section context: a PDF section is typically one page, whereas
+  // an EPUB section may be an entire chapter. We cap at 12,000 characters.
+  // The text stays on device until the user actually sends a chat message.
+  const [readingExcerpt, setReadingExcerpt] = useState('');
+  const currentSectionIndex = progress?.section?.current ?? 0;
+  useEffect(() => {
+    let active = true;
+    setReadingExcerpt('');
+    if (aiSettings?.provider !== 'chatgpt-plan') return () => { active = false; };
+    const section = bookData?.bookDoc?.sections?.[currentSectionIndex];
+    if (!section) return () => { active = false; };
+    void section.createDocument().then((doc) => {
+      const excerpt = (doc.body?.textContent ?? doc.documentElement?.textContent ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 12000);
+      if (active) setReadingExcerpt(excerpt);
+    }).catch(() => {
+      if (active) setReadingExcerpt('');
+    });
+    return () => { active = false; };
+  }, [aiSettings?.provider, bookData?.bookDoc, currentSectionIndex, bookHash]);
+
   // Per-instance source store, plus the active backend chosen via the same
   // selectBackend gate the chat adapter will hit (Reedy on Tauri when
   // enabled; legacy IDB otherwise).
@@ -474,6 +501,7 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
       bookTitle={bookTitle}
       authorName={authorName}
       currentPage={currentPage}
+      readingExcerpt={readingExcerpt}
       backend={backend}
       sourceStore={sourceStore}
       currentTurnId={currentTurnId}
