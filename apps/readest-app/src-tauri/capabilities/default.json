@@ -213,6 +213,8 @@
     "native-bridge:default",
     "sentry:default",
     "allow-start-server",
+    "allow-start-chatgpt-auth-server",
+    "allow-take-chatgpt-auth-callback",
     "allow-download-file",
     "allow-upload-file",
     "allow-get-environment-variable",
