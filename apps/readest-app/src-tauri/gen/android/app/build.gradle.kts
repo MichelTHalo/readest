@@ -47,11 +47,11 @@ android {
                         ?.substringAfter("=")?.trim()?.trim('"', '\'')?.takeIf { it.isNotEmpty() }
                 }
             ?: ""
-        applicationId = "com.michelthalo.readestcompanion.beta"
+        applicationId = "com.michelthalo.readestcompanion.preview"
         minSdk = 26
         targetSdk = 36
         versionCode = System.getenv("COMPANION_BUILD_NUMBER")?.toIntOrNull() ?: tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = "0.4." + (System.getenv("COMPANION_BUILD_NUMBER") ?: "0")
+        versionName = "0.5." + (System.getenv("COMPANION_BUILD_NUMBER") ?: "0")
         val storeFlavor = project.findProperty("storeFlavor")?.toString() ?: "foss"
         missingDimensionStrategy("store", storeFlavor)
         // Handwriting (issue #3673): -PpenFlavor=booxPen links the BOOX Pen SDK
