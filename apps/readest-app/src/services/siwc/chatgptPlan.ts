@@ -9,12 +9,13 @@
  * exposing this to untrusted websites or publishing the app.
  */
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
 import { fetch as nativeFetch } from '@tauri-apps/plugin-http';
 import { clearSecureItem, getSecureItem, setSecureItem } from '@/utils/bridge';
 
 const REGISTRATION = 'readest-companion-chatgpt-plan-v1';
 const HOST_KEY = 'readest-companion-siwc-host-v1';
+const PENDING_KEY = 'readest-companion-siwc-pending-v1';
+const MAX_PENDING_MS = 5 * 60 * 1000;
 const AUTH = 'https://auth.openai.com';
 const RESOURCE = 'https://api.openai.com/v1';
 const JWKS = AUTH + '/.well-known/jwks.json';
@@ -152,24 +153,79 @@ const requirePlanScopes = (scope: string | undefined): string[] => {
   return scopes;
 };
 
-export async function connectChatGPTPlan(): Promise<ChatGPTAccount> {
+type PendingSignIn = {
+  state: string;
+  nonce: string;
+  verifier: string;
+  redirect: string;
+  host: string;
+  clientId?: string;
+  previousSubject?: string;
+  createdAt: number;
+};
+
+type ResumeOutcome =
+  | { status: 'none' }
+  | { status: 'waiting' }
+  | { status: 'connected'; account: ChatGPTAccount };
+
+async function readPending(): Promise<PendingSignIn | null> {
+  const item = await getSecureItem({ key: PENDING_KEY });
+  if (item.error) throw new Error('Android encrypted storage is unavailable');
+  if (!item.value) return null;
+  try {
+    const pending = JSON.parse(item.value) as PendingSignIn;
+    if (
+      pending.state && pending.nonce && pending.verifier &&
+      pending.redirect?.startsWith('http://127.0.0.1:') &&
+      Number.isFinite(pending.createdAt)
+    ) return pending;
+  } catch {
+    // Invalid pending record.
+  }
+  throw new Error('Incomplete ChatGPT sign-in data. Restart sign-in.');
+}
+
+async function clearPending(): Promise<void> {
+  const result = await clearSecureItem({ key: PENDING_KEY });
+  if (!result.success) throw new Error('Could not clear previous ChatGPT sign-in attempt');
+}
+
+export async function hasPendingChatGPTPlanSignIn(): Promise<boolean> {
+  const pending = await readPending();
+  if (!pending) return false;
+  if (Date.now() - pending.createdAt > MAX_PENDING_MS) {
+    await clearPending();
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Open the system browser and return immediately. The callback URL is held
+ * by native Rust code, while the PKCE verifier/state/nonce are kept in
+ * Android's encrypted store. Neither depends on a backgrounded JS listener.
+ */
+export async function connectChatGPTPlan(): Promise<void> {
+  if (await hasPendingChatGPTPlanSignIn()) {
+    throw new Error('A ChatGPT sign-in is already in progress. Return from your browser and finish it.');
+  }
   const previous = await loadSaved();
   const host = previous?.hostId ?? (await hostId());
   const state = random(), nonce = random(), verifier = random(48);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
   const challenge = toBase64Url(new Uint8Array(digest));
 
-  let accept!: (url: string) => void;
-  let reject!: (error: Error) => void;
-  const callback = new Promise<string>((resolve, fail) => { accept = resolve; reject = fail; });
-  // Install the listener BEFORE starting the server and opening the browser.
-  const unlisten = await listen<string>('redirect_uri', (event) => {
-    if (typeof event.payload === 'string') accept(event.payload);
-  });
-  let port: number | undefined;
+  const port = await invoke<number>('start_chatgpt_auth_server');
+  const redirect = 'http://127.0.0.1:' + port + '/auth/callback';
+  const pending: PendingSignIn = {
+    state, nonce, verifier, redirect, host,
+    clientId: previous?.clientId, previousSubject: previous?.subject,
+    createdAt: Date.now(),
+  };
   try {
-    port = await invoke<number>('start_server');
-    const redirect = `http://127.0.0.1:${port}/auth/callback`;
+    const written = await setSecureItem({ key: PENDING_KEY, value: JSON.stringify(pending) });
+    if (!written.success) throw new Error('Could not securely save the pending ChatGPT sign-in');
     const params = new URLSearchParams({
       client_id: previous?.clientId ?? 'dynamic_agent_client',
       ext_agent_host_id: host,
@@ -182,58 +238,92 @@ export async function connectChatGPTPlan(): Promise<ChatGPTAccount> {
       code_challenge: challenge,
     });
     if (!previous) params.set('agent_name_hint', 'Readest Companion');
-    // Android system browser, not the embedded WebView.
+    if (previous?.idToken) params.set('id_token_hint', previous.idToken);
     await invoke('plugin:native-bridge|open_external_url', {
       payload: { url: AUTH + '/api/accounts/authorize?' + params.toString() },
     });
-    const callbackUrl = await Promise.race([
-      callback,
-      new Promise<never>((_, fail) =>
-        setTimeout(() => fail(new Error('ChatGPT sign-in timed out. Try again.')), 180000),
-      ),
-    ]);
+  } catch (error) {
+    await clearPending().catch(() => undefined);
+    await invoke('plugin:oauth|cancel', { port }).catch(() => undefined);
+    throw error;
+  }
+}
+
+let ongoingCompletion: Promise<ResumeOutcome> | null = null;
+
+/** Finish a sign-in after the phone returns from the browser. Safe to retry. */
+export async function completeChatGPTPlanSignIn(): Promise<ResumeOutcome> {
+  if (ongoingCompletion) return ongoingCompletion;
+  ongoingCompletion = completeChatGPTPlanSignInImpl()
+    .finally(() => { ongoingCompletion = null; });
+  return ongoingCompletion;
+}
+
+async function completeChatGPTPlanSignInImpl(): Promise<ResumeOutcome> {
+  const pending = await readPending();
+  if (!pending) return { status: 'none' };
+  if (Date.now() - pending.createdAt > MAX_PENDING_MS) {
+    await clearPending();
+    throw new Error('The ChatGPT authorization expired. Please start again.');
+  }
+
+  // This retrieves the actual callback after the native HTTP listener
+  // has served the browser's "Please return to the app" page.
+  const callbackUrl = await invoke<string | null>('take_chatgpt_auth_callback');
+  if (!callbackUrl) return { status: 'waiting' };
+
+  try {
     const result = new URL(callbackUrl);
-    if (result.protocol !== 'http:' || result.hostname !== '127.0.0.1' ||
-        result.port !== String(port) || result.pathname !== '/auth/callback' ||
-        result.searchParams.get('state') !== state) {
-      throw new Error('ChatGPT sign-in callback did not match this request');
+    const expected = new URL(pending.redirect);
+    if (
+      result.protocol !== 'http:' ||
+      result.origin !== expected.origin ||
+      result.pathname !== '/auth/callback' ||
+      result.searchParams.get('state') !== pending.state
+    ) {
+      throw new Error('ChatGPT sign-in callback did not match this authorization attempt');
     }
     const error = result.searchParams.get('error');
-    if (error) throw new Error('ChatGPT sign-in was cancelled or permission was denied');
+    if (error) throw new Error('ChatGPT sign-in was declined or cancelled');
     const code = result.searchParams.get('code');
     const issued = result.searchParams.get('client_id');
     if (!code) throw new Error('ChatGPT did not return an authorization code');
-    if (!previous && (!issued || !issued.startsWith('oaiapp_'))) {
-      throw new Error('ChatGPT did not complete app registration');
+    if (!pending.clientId && (!issued || !issued.startsWith('oaiapp_'))) {
+      throw new Error('ChatGPT did not finish app registration');
     }
-    if (previous && issued && issued !== previous.clientId) {
-      throw new Error('ChatGPT returned an unexpected registered client');
+    if (pending.clientId && issued && issued !== pending.clientId) {
+      throw new Error('Unexpected ChatGPT client registration');
     }
-    const clientId = previous?.clientId ?? issued!;
+    const clientId = pending.clientId ?? issued!;
     const tokens = await postForm({
-      grant_type: 'authorization_code', client_id: clientId,
-      code, code_verifier: verifier, redirect_uri: redirect, resource: RESOURCE,
+      grant_type: 'authorization_code',
+      client_id: clientId,
+      code,
+      code_verifier: pending.verifier,
+      redirect_uri: pending.redirect,
+      resource: RESOURCE,
     });
-    if (!tokens.id_token || !tokens.access_token) throw new Error('Incomplete ChatGPT credentials');
-    const user = await verifyIdToken(tokens.id_token, clientId, nonce, previous?.subject);
+    if (!tokens.id_token || !tokens.access_token) {
+      throw new Error('ChatGPT sign-in returned incomplete credentials');
+    }
+    const verified = await verifyIdToken(
+      tokens.id_token, clientId, pending.nonce, pending.previousSubject,
+    );
     const scopes = requirePlanScopes(tokens.scope);
     const account: ChatGPTAccount = {
-      clientId, hostId: host, subject: user.sub, email: user.email,
+      clientId, hostId: pending.host,
+      subject: verified.sub, email: verified.email,
       accessToken: tokens.access_token, refreshToken: tokens.refresh_token,
-      idToken: tokens.id_token, scopes,
+      idToken: tokens.id_token,
+      scopes,
       expiresAt: Date.now() + Math.max(60, tokens.expires_in ?? 3600) * 1000,
-      selectedModel: previous?.selectedModel,
     };
     await save(account);
-    return account;
+    return { status: 'connected', account };
   } finally {
-    unlisten();
-    if (port !== undefined) {
-      // The OAuth plugin accepts local requests: close its one-shot listener
-      // on cancellation/error rather than leaving a port open.
-      try { await invoke('plugin:oauth|cancel', { port }); } catch { /* already stopped */ }
-    }
-    reject(new Error('ChatGPT sign-in ended'));
+    // The code cannot be redeemed twice. A failed validation or exchange
+    // needs a new attempt; never keep a consumed callback for reuse.
+    await clearPending();
   }
 }
 
