@@ -38,6 +38,21 @@ jobs:
           distribution: zulu
           java-version: '17'
 
+      # Test signing key retained between builds so Beta APKs install as updates.
+      # GitHub may evict the cache later; this key is not for production releases.
+      - name: Restore beta debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: companion-beta-debug-signature-v1
+
+      - name: Initialize beta debug signing key
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -70,6 +85,7 @@ jobs:
       - name: Compile Android debug APK
         env:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+          COMPANION_BUILD_NUMBER: ${{ github.run_number }}
         run: |
           cd apps/readest-app
           rm -rf src-tauri/gen/android
@@ -80,12 +96,12 @@ jobs:
           mkdir -p ../../build-artifacts
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*-debug.apk' | head -n 1)
           test -n "$APK" && test -f "$APK"
-          cp "$APK" ../../build-artifacts/Readest-Companion-arm64-debug.apk
+          cp "$APK" ../../build-artifacts/Readest-Companion-Beta-${{ github.run_number }}-arm64-debug.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: readest-companion-android-arm64-debug
-          path: build-artifacts/Readest-Companion-arm64-debug.apk
+          path: build-artifacts/Readest-Companion-Beta-${{ github.run_number }}-arm64-debug.apk
           if-no-files-found: error
           retention-days: 7
