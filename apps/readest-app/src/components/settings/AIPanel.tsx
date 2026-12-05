@@ -15,6 +15,7 @@ import type { AISettings, AIProviderName } from '@/services/ai/types';
 import { exportReedyMetricsBundle } from '@/services/reedy/instrumentation';
 import { isTauriAppPlatform } from '@/services/environment';
 import { BoxedList, SettingLabel, SettingsRow, SettingsSwitchRow } from './primitives';
+import ChatGPTPlanSettings from './ChatGPTPlanSettings';
 
 type ConnectionStatus = 'idle' | 'testing' | 'success' | 'error';
 type CustomModelStatus = 'idle' | 'validating' | 'valid' | 'invalid';
@@ -365,6 +366,10 @@ const AIPanel: React.FC = () => {
 
   const handleTestConnection = async () => {
     if (!enabled) return;
+    if (provider === 'chatgpt-plan') {
+      setErrorMessage('Use the ChatGPT connection checker above.');
+      return;
+    }
     setConnectionStatus('testing');
     setErrorMessage('');
 
@@ -414,6 +419,18 @@ const AIPanel: React.FC = () => {
       </BoxedList>
 
       <BoxedList title={_('Provider')} className={disabledSection}>
+        {appService?.isAndroidApp && (
+          <SettingsRow label='ChatGPT plan (no API key)' asLabel>
+            <input
+              type='radio'
+              name='ai-provider'
+              className='radio'
+              checked={provider === 'chatgpt-plan'}
+              onChange={() => setProvider('chatgpt-plan')}
+              disabled={!enabled}
+            />
+          </SettingsRow>
+        )}
         <SettingsRow label={_('Ollama (Local)')} asLabel>
           <input
             type='radio'
@@ -445,6 +462,8 @@ const AIPanel: React.FC = () => {
           />
         </SettingsRow>
       </BoxedList>
+
+      {provider === 'chatgpt-plan' && appService?.isAndroidApp && <ChatGPTPlanSettings />}
 
       {provider === 'ollama' && (
         <BoxedList title={_('Ollama Configuration')} className={disabledSection}>
