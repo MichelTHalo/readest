@@ -50,7 +50,7 @@ const fromBase64Url = (v: string): Uint8Array => {
 };
 const toBase64Url = (bytes: Uint8Array): string =>
   btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''))
-    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/g, '');
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 
 const random = (length = 32): string => {
   const b = new Uint8Array(length);
@@ -145,7 +145,7 @@ const verifyIdToken = async (
 };
 
 const requirePlanScopes = (scope: string | undefined): string[] => {
-  const scopes = (scope ?? '').split(/\\s+/).filter(Boolean);
+  const scopes = (scope ?? '').split(/\s+/).filter(Boolean);
   if (!scopes.includes('chatgpt.tokens.use.direct') || !scopes.includes('resource.invoke')) {
     throw new Error('ChatGPT was signed in but permission to use your plan was not granted');
   }
@@ -325,12 +325,12 @@ export async function* chatWithChatGPTPlan(
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true }).replace(/\\r\\n/g, '\\n');
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
       let boundary: number;
-      while ((boundary = buffer.indexOf('\\n\\n')) >= 0) {
+      while ((boundary = buffer.indexOf('\n\n')) >= 0) {
         const event = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
-        for (const line of event.split('\\n')) {
+        for (const line of event.split('\n')) {
           if (!line.startsWith('data: ')) continue;
           const json = line.slice(6);
           if (json === '[DONE]') continue;
