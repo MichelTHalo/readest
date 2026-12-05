@@ -120,6 +120,9 @@ function chatModelIdFor(settings: AISettings): string {
       );
     case 'openrouter':
       return settings.openrouterModel || 'openai/gpt-4o-mini';
+    case 'chatgpt-plan':
+      // Plan-mode text generation uses the separate Responses API adapter.
+      throw new Error('Reedy model registry is not available in ChatGPT plan mode');
   }
 }
 
