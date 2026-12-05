@@ -418,18 +418,18 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
     [bookKey, getView],
   );
 
-  if (!aiSettings?.enabled) {
-    const openAISettings = () => {
-      const {
-        setSettingsDialogBookKey,
-        setRequestedPanel,
-        setSettingsDialogOpen,
-      } = useSettingsStore.getState();
-      setSettingsDialogBookKey(bookKey);
-      setRequestedPanel('AI');
-      setSettingsDialogOpen(true);
-    };
+  const openAISettings = () => {
+    const {
+      setSettingsDialogBookKey,
+      setRequestedPanel,
+      setSettingsDialogOpen,
+    } = useSettingsStore.getState();
+    setSettingsDialogBookKey(bookKey);
+    setRequestedPanel('AI');
+    setSettingsDialogOpen(true);
+  };
 
+  if (!aiSettings?.enabled) {
     return (
       <div className='flex h-full flex-col items-center justify-center gap-4 p-4'>
         <p className='text-muted-foreground text-sm'>AI is not configured in Companion Beta 0.4</p>
@@ -451,26 +451,40 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
       : 0;
 
   if (!indexed && !isIndexing && aiSettings?.provider !== 'chatgpt-plan') {
+    // When the user enables AI, Readest defaults to Ollama. On Android,
+    // a localhost Ollama server generally does not exist. Don't funnel
+    // someone trying to use their ChatGPT subscription into a stalled
+    // 900+ chunk embedding operation.
+    const usingOllama = aiSettings?.provider === 'ollama';
     return (
-      <div className='flex h-full flex-col items-center justify-center gap-3 p-4 text-center'>
+      <div className='flex h-full flex-col items-center justify-center gap-4 p-5 text-center'>
         <div className='bg-primary/10 rounded-full p-3'>
           <BookOpenIcon className='text-primary size-6' />
         </div>
         <div>
-          <h3 className='text-foreground mb-0.5 text-sm font-medium'>{_('Index This Book')}</h3>
-          <p className='text-muted-foreground text-xs'>
-            {_('Enable AI search and chat for this book')}
+          <h3 className='text-foreground mb-2 text-base font-semibold'>
+            {usingOllama ? 'Connect your AI first' : _('Index This Book')}
+          </h3>
+          <p className='text-muted-foreground max-w-xs text-sm'>
+            {usingOllama
+              ? 'Ollama (Local) is currently selected. It requires a running Ollama server. To use your ChatGPT Plus account, choose ChatGPT plan in AI Settings instead. No indexing is needed for ChatGPT conversations.'
+              : 'For ChatGPT Plus, use ChatGPT plan in AI Settings. Book indexing here is for providers with a separate embedding service.'}
           </p>
         </div>
-        <Button onClick={handleIndex} size='sm' className='h-8 text-xs'>
-          <BookOpenIcon className='mr-1.5 size-3.5' />
-          {_('Start Indexing')}
+        <Button type='button' onClick={openAISettings} size='sm'>
+          Connect ChatGPT / AI settings
         </Button>
+        {!usingOllama && (
+          <Button type='button' onClick={handleIndex} variant='outline' size='sm'>
+            <BookOpenIcon className='mr-1.5 size-3.5' />
+            {_('Start Indexing')}
+          </Button>
+        )}
       </div>
     );
   }
 
-  if (isIndexing) {
+  if (isIndexing && aiSettings?.provider !== 'chatgpt-plan') {
     return (
       <div className='flex h-full flex-col items-center justify-center gap-3 p-4 text-center'>
         <Loader2Icon className='text-primary size-6 animate-spin' />
@@ -488,6 +502,9 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
             style={{ width: `${progressPercent}%` }}
           />
         </div>
+        <Button type='button' onClick={openAISettings} size='sm'>
+          Switch to ChatGPT / AI settings
+        </Button>
       </div>
     );
   }
