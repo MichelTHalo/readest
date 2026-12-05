@@ -238,6 +238,9 @@ function embeddingModelIdFor(settings: AISettings): string {
       return settings.aiGatewayEmbeddingModel || 'openai/text-embedding-3-small';
     case 'openrouter':
       return settings.openrouterEmbeddingModel || 'openai/text-embedding-3-small';
+    case 'chatgpt-plan':
+      // ChatGPT plan sign-in does not expose a paid embedding model.
+      throw new Error('Document embeddings are not supported by ChatGPT plan mode');
   }
 }
 
