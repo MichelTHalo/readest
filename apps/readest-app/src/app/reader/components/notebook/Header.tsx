@@ -34,8 +34,12 @@ const NotebookHeader: React.FC<{
   const _ = useTranslation();
   const iconSize15 = useResponsiveSize(15);
   const iconSize18 = useResponsiveSize(18);
-  const { setSettingsDialogBookKey, setActiveSettingsItemId, setSettingsDialogOpen } =
-    useSettingsStore();
+  const {
+    setSettingsDialogBookKey,
+    setActiveSettingsItemId,
+    setRequestedPanel,
+    setSettingsDialogOpen,
+  } = useSettingsStore();
   const { title, titleIcon: TitleIcon, settings } = getNotebookTabs(_)[activeTab];
   // An RTL UI puts the notebook at the window's top left, under the macOS
   // traffic lights.
@@ -45,6 +49,12 @@ const NotebookHeader: React.FC<{
   const openSettings = (id: string) => {
     setSettingsDialogBookKey(bookKey);
     setActiveSettingsItemId(id);
+    setSettingsDialogOpen(true);
+  };
+
+  const openAISettings = () => {
+    setSettingsDialogBookKey(bookKey);
+    setRequestedPanel('AI');
     setSettingsDialogOpen(true);
   };
 
@@ -88,11 +98,12 @@ const NotebookHeader: React.FC<{
         </button>
         {!isFullScreenMobile && closeButton}
         <div className='ml-auto flex items-center'>
-          {settings && (
+          {(settings || activeTab === 'ai') && (
             <button
-              title={settings.label}
-              aria-label={settings.label}
-              onClick={() => openSettings(settings.id)}
+              type='button'
+              title={activeTab === 'ai' ? 'AI Settings' : settings?.label}
+              aria-label={activeTab === 'ai' ? 'AI Settings' : settings?.label}
+              onClick={() => activeTab === 'ai' ? openAISettings() : settings && openSettings(settings.id)}
               className='btn btn-ghost btn-circle h-8 min-h-8 w-8'
             >
               <MdSettings size={iconSize18} />
