@@ -258,6 +258,34 @@ fn set_window_open_with_files<R: tauri::Runtime>(app: &AppHandle<R>, files: Vec<
     }
 }
 
+// Keep the ChatGPT OAuth callback in native memory while Android runs the
+// external browser. The reader WebView can be suspended while the callback
+// arrives, making a one-time JavaScript event unreliable. Do not log this URL:
+// it contains a short-lived authorization code.
+static CHATGPT_OAUTH_CALLBACK: std::sync::Mutex<Option<String>> =
+    std::sync::Mutex::new(None);
+
+#[command]
+fn start_chatgpt_auth_server() -> Result<u16, String> {
+    *CHATGPT_OAUTH_CALLBACK
+        .lock()
+        .map_err(|_| "ChatGPT callback storage unavailable")? = None;
+
+    start(move |url| {
+        if let Ok(mut pending) = CHATGPT_OAUTH_CALLBACK.lock() {
+            *pending = Some(url);
+        }
+    })
+    .map_err(|err| err.to_string())
+}
+
+/// One-shot retrieval: the caller must validate state, origin, path and PKCE.
+/// Nothing is sent to analytics, logs or the browser by this command.
+#[command]
+fn take_chatgpt_auth_callback() -> Option<String> {
+    CHATGPT_OAUTH_CALLBACK.lock().ok()?.take()
+}
+
 #[command]
 async fn start_server<R: tauri::Runtime>(window: Window<R>) -> Result<u16, String> {
     start(move |url| {
@@ -674,6 +702,8 @@ pub fn run() {
         .plugin(tauri_plugin_oauth::init())
         .invoke_handler(tauri::generate_handler![
             start_server,
+            start_chatgpt_auth_server,
+            take_chatgpt_auth_callback,
             download_file,
             upload_file,
             get_environment_variable,
