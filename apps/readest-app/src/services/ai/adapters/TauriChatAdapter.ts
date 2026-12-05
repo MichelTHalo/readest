@@ -3,6 +3,7 @@ import type { ChatModelAdapter, ChatModelRunResult } from '@assistant-ui/react';
 import { getAIProvider } from '../providers';
 import { aiLogger } from '../logger';
 import { buildSystemPrompt } from '../prompts';
+import { chatWithChatGPTPlan } from '@/services/siwc/chatgptPlan';
 import type { AISettings, ScoredChunk } from '../types';
 import type { RetrievalBackend } from './retrievalBackend';
 import type { ReedySourceStore } from './reedySourceStore';
@@ -106,7 +107,22 @@ export function createTauriAdapter(getOptions: () => TauriAdapterOptions): ChatM
       try {
         let text = '';
 
-        if (backend.kind === 'reedy' && backend.buildLookupTool) {
+        if (settings.provider === 'chatgpt-plan') {
+          // First release: ChatGPT-plan OAuth can generate explanations, but
+          // this fork has no embedding service tied to the plan. Don't invent
+          // PDF passages or pretend the document was indexed.
+          const instructions = `You are a thoughtful reading companion. The user is
+currently on page ${currentPage} of "${bookTitle}" by "${authorName}".
+You have not been given the full book text in this connection yet.
+If asked about exact passages, say you need the user to paste or select them.
+Never invent quotations, page citations, or the document's contents.
+Distinguish your general knowledge from facts in the document.
+Respect the reader's progress: avoid spoilers from later sections.`;
+          for await (const delta of chatWithChatGPTPlan(aiMessages, instructions, abortSignal)) {
+            text += delta;
+            yield { content: [{ type: 'text', text }] };
+          }
+        } else if (backend.kind === 'reedy' && backend.buildLookupTool) {
           // Reedy path: model calls lookupPassage on demand; sources flow
           // into the store via the tool's onResult hook. We never use the
           // API route here because the route would need to be extended to
