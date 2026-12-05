@@ -327,6 +327,17 @@ async function completeChatGPTPlanSignInImpl(): Promise<ResumeOutcome> {
   }
 }
 
+export async function restartChatGPTPlanSignIn(): Promise<void> {
+  const pending = await readPending();
+  await clearPending();
+  if (pending) {
+    try {
+      const port = Number(new URL(pending.redirect).port);
+      await invoke('plugin:oauth|cancel', { port });
+    } catch { /* callback server may already have stopped */ }
+  }
+}
+
 export async function disconnectChatGPTPlan(): Promise<void> {
   const result = await clearSecureItem({ key: REGISTRATION });
   if (!result.success) throw new Error('Could not clear the encrypted ChatGPT session');
