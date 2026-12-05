@@ -166,8 +166,9 @@ export async function connectChatGPTPlan(): Promise<ChatGPTAccount> {
   const unlisten = await listen<string>('redirect_uri', (event) => {
     if (typeof event.payload === 'string') accept(event.payload);
   });
+  let port: number | undefined;
   try {
-    const port = await invoke<number>('start_server');
+    port = await invoke<number>('start_server');
     const redirect = `http://127.0.0.1:${port}/auth/callback`;
     const params = new URLSearchParams({
       client_id: previous?.clientId ?? 'dynamic_agent_client',
@@ -227,7 +228,11 @@ export async function connectChatGPTPlan(): Promise<ChatGPTAccount> {
     return account;
   } finally {
     unlisten();
-    // Reject a dangling callback if this attempt stopped early.
+    if (port !== undefined) {
+      // The OAuth plugin accepts local requests: close its one-shot listener
+      // on cancellation/error rather than leaving a port open.
+      try { await invoke('plugin:oauth|cancel', { port }); } catch { /* already stopped */ }
+    }
     reject(new Error('ChatGPT sign-in ended'));
   }
 }
@@ -306,9 +311,7 @@ export async function* chatWithChatGPTPlan(
     body: JSON.stringify({
       model,
       instructions,
-      input: messages.map(({ role, content }) => ({
-        role, content: [{ type: 'input_text', text: content }],
-      })),
+      input: messages.map(({ role, content }) => ({ role, content })),
       store: false,
       stream: true,
     }),
