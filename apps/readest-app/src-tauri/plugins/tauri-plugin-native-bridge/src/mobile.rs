@@ -306,6 +306,25 @@ impl<R: Runtime> NativeBridge<R> {
 }
 
 impl<R: Runtime> NativeBridge<R> {
+    pub fn companion_request_microphone_permission(&self) -> crate::Result<CompanionMicPermissionResponse> {
+        self.0.run_mobile_plugin("companion_request_microphone_permission", ())
+            .map_err(Into::into)
+    }
+
+    pub fn companion_start_listening(
+        &self, payload: CompanionVoiceStartRequest,
+    ) -> crate::Result<CompanionVoiceResponse> {
+        self.0.run_mobile_plugin("companion_start_listening", payload)
+            .map_err(Into::into)
+    }
+
+    pub fn companion_stop_listening(&self) -> crate::Result<CompanionVoiceResponse> {
+        self.0.run_mobile_plugin("companion_stop_listening", ())
+            .map_err(Into::into)
+    }
+}
+
+impl<R: Runtime> NativeBridge<R> {
     pub fn show_lookup_popover(
         &self,
         payload: ShowLookupPopoverRequest,
