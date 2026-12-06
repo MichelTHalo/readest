@@ -303,6 +303,7 @@ const AIAssistant = ({ bookKey }: AIAssistantProps) => {
   const reedyRuntime = settings?.aiSettings?.reedy?.runtime ?? 'mvp';
   const useAgentRuntime =
     settings?.aiSettings?.enabled === true &&
+    settings?.aiSettings?.provider !== 'chatgpt-plan' &&
     settings?.aiSettings?.reedy?.enabled === true &&
     reedyRuntime === 'agent' &&
     !!appService &&
@@ -365,8 +366,16 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
   const backend = useMemo<RetrievalBackend | null>(() => {
     if (!aiSettings) return null;
     const legacy = new LegacyIdbBackend(aiSettings);
+
+    // ChatGPT plan mode uses the text of the currently open page/section
+    // and the separate OAuth-backed Responses adapter. Reedy requires a
+    // billable embedding provider, which the ChatGPT plan does not supply.
+    // Do NOT even construct ReedyBackend: its constructor immediately calls
+    // getAIProvider() and crashes with "Unknown provider: chatgpt-plan".
+    if (aiSettings.provider === 'chatgpt-plan') return legacy;
+
     const reedy: RetrievalBackend | null =
-      appService && isTauriAppPlatform()
+      appService && isTauriAppPlatform() && aiSettings.reedy?.enabled
         ? new ReedyBackend(appService as AppService, aiSettings)
         : null;
     return selectBackend({ settings: aiSettings, isTauri: isTauriAppPlatform(), legacy, reedy });
