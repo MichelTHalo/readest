@@ -1,0 +1,267 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { addPluginListener, invoke, type PluginListener } from '@tauri-apps/api/core';
+import { useAssistantRuntime, useThread } from '@assistant-ui/react';
+import { Mic, MicOff, X, Volume2, RotateCcw } from 'lucide-react';
+import { NativeTTSClient } from '@/services/tts/NativeTTSClient';
+
+type VoiceStage = 'ready' | 'listening' | 'thinking' | 'speaking' | 'error';
+type NativeSpeechEvent = {
+  type: 'listening' | 'speaking-input' | 'partial' | 'processing' | 'final' | 'error' | 'stopped';
+  text?: string;
+};
+
+/**
+ * Voice Conversation MVP:
+ * - Uses Android's on-device SpeechRecognizer (via Readest native bridge)
+ * - Runs the exact same assistant-ui thread and ChatGPT-plan text provider
+ * - Uses Readest's existing native TextToSpeech client
+ * - Interrupt speech by pressing the mic; auto-relisten after each response
+ *
+ * Half-duplex, foreground-only. This is free on-device speech processing,
+ * not OpenAI's separately billed Realtime voice API. The installed Android
+ * recognition service may be proprietary, even though our app code is OSS.
+ */
+export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
+  const assistant = useAssistantRuntime();
+  const running = useThread((t) => t.isRunning);
+  const last = useThread((t) => t.messages.at(-1));
+  const [stage, setStage] = useState<VoiceStage>('ready');
+  const [transcript, setTranscript] = useState('');
+  const [lastAnswer, setLastAnswer] = useState('');
+  const [error, setError] = useState('');
+  const [autoListen, setAutoListen] = useState(true);
+
+  const alive = useRef(true);
+  const pendingAnswer = useRef(false);
+  const priorMessageId = useRef<string | null>(null);
+  const latestMessageId = useRef<string | null>(last?.id ?? null);
+  const speakController = useRef<AbortController | null>(null);
+  const speechClient = useRef<NativeTTSClient | null>(null);
+  const stageRef = useRef<VoiceStage>('ready');
+  const autoRef = useRef(autoListen);
+  const handlerRef = useRef<(event: NativeSpeechEvent) => void>(() => undefined);
+
+  latestMessageId.current = last?.id ?? null;
+  stageRef.current = stage;
+  autoRef.current = autoListen;
+
+  const startListening = useCallback(async () => {
+    if (!alive.current) return;
+    setError('');
+    try {
+      const permission = await invoke<{ granted: boolean }>(
+        'plugin:native-bridge|companion_request_microphone_permission',
+      );
+      if (!alive.current) return;
+      if (!permission.granted) {
+        setStage('error');
+        setError('Microphone access was declined. Allow it in Android app permissions.');
+        return;
+      }
+      setTranscript('');
+      setStage('listening');
+      const result = await invoke<{ success: boolean }>(
+        'plugin:native-bridge|companion_start_listening',
+        { payload: { language: navigator.language || 'en-US' } },
+      );
+      if (!result.success && alive.current) {
+        setStage('error');
+        setError('This phone has no on-device speech recognizer for this language. Install an offline speech pack or use the keyboard microphone.');
+      }
+    } catch (e) {
+      if (!alive.current) return;
+      setStage('error');
+      setError((e as Error).message || 'Could not start the microphone');
+    }
+  }, []);
+
+  const stopSpeech = useCallback(async () => {
+    speakController.current?.abort();
+    speakController.current = null;
+    await speechClient.current?.stop();
+  }, []);
+
+  const interrupt = useCallback(async () => {
+    await stopSpeech();
+    if (alive.current) await startListening();
+  }, [stopSpeech, startListening]);
+
+  const submitTranscript = useCallback((spoken: string) => {
+    if (!alive.current || !spoken.trim()) return;
+    const clean = spoken.trim();
+    pendingAnswer.current = true;
+    priorMessageId.current = latestMessageId.current;
+    setTranscript(clean);
+    setStage('thinking');
+    try {
+      // Use the SAME message composer and history adapter as typed chats.
+      // No parallel conversation, backend, or separate AI key.
+      assistant.thread.composer.setText(clean);
+      assistant.thread.composer.send();
+    } catch (e) {
+      pendingAnswer.current = false;
+      setStage('error');
+      setError((e as Error).message || 'Could not send this message');
+    }
+  }, [assistant]);
+
+  handlerRef.current = (event) => {
+    if (!alive.current) return;
+    if (event.type === 'partial' || event.type === 'speaking-input') {
+      if (event.text) setTranscript(event.text);
+    } else if (event.type === 'final') {
+      submitTranscript(event.text ?? '');
+    } else if (event.type === 'error') {
+      setError(event.text || 'Speech recognition stopped');
+      setStage('error');
+    } else if (event.type === 'processing') {
+      setStage('listening');
+    }
+  };
+
+  useEffect(() => {
+    alive.current = true;
+    let subscription: PluginListener | undefined;
+    void addPluginListener<NativeSpeechEvent>('native-bridge', 'companion-voice', (e) => {
+      handlerRef.current(e);
+    }).then((listener) => {
+      if (alive.current) subscription = listener;
+      else listener.unregister();
+    }).catch((e) => {
+      if (alive.current) {
+        setError((e as Error).message || 'Android microphone listener unavailable');
+        setStage('error');
+      }
+    });
+    return () => {
+      alive.current = false;
+      subscription?.unregister();
+      speakController.current?.abort();
+      void speechClient.current?.shutdown();
+      void invoke('plugin:native-bridge|companion_stop_listening').catch(() => undefined);
+    };
+  }, []);
+
+  // Speak a completed NEW assistant answer once. Ignore older chat messages.
+  useEffect(() => {
+    if (!pendingAnswer.current || running || !last || stageRef.current !== 'thinking') return;
+    if (last.role !== 'assistant' || last.id === priorMessageId.current) return;
+    const answer = last.content
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join(' ').trim();
+    pendingAnswer.current = false;
+    if (!answer) {
+      setStage('error');
+      setError('No spoken answer was returned. You can try another question.');
+      return;
+    }
+    setLastAnswer(answer);
+    setStage('speaking');
+
+    const controller = new AbortController();
+    speakController.current = controller;
+    void (async () => {
+      try {
+        const speaker = speechClient.current ?? new NativeTTSClient();
+        speechClient.current = speaker;
+        if (!speaker.initialized && !(await speaker.init())) {
+          throw new Error('Android text-to-speech is not available');
+        }
+        // Strip markup and cap very long answers to avoid multi-minute monologues.
+        const spoken = answer
+          .replace(/\[[^\]]+\]\(([^)]+)\)/g, '$1')
+          .replace(/[`*_#>]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 3000)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        for await (const event of speaker.speak(spoken, controller.signal)) {
+          if (controller.signal.aborted || !alive.current) return;
+          if (event.code === 'error') throw new Error(event.message || 'Speech playback failed');
+        }
+        if (!alive.current || controller.signal.aborted) return;
+        setStage('ready');
+        if (autoRef.current) await startListening();
+      } catch (e) {
+        if (!alive.current || controller.signal.aborted) return;
+        setStage('error');
+        setError((e as Error).message || 'Voice playback failed');
+      }
+    })();
+  }, [last?.id, running, startListening]);
+
+  const cancel = async () => {
+    pendingAnswer.current = false;
+    await stopSpeech();
+    await invoke('plugin:native-bridge|companion_stop_listening').catch(() => undefined);
+    if (alive.current) setStage('ready');
+  };
+
+  const statusText = {
+    ready: 'Tap the microphone to ask about your book',
+    listening: 'Listening… speak naturally',
+    thinking: 'ChatGPT is preparing an answer…',
+    speaking: 'Reading the answer aloud',
+    error: 'Voice mode needs attention',
+  }[stage];
+
+  return (
+    <div className='bg-base-100/95 absolute inset-0 z-30 flex flex-col items-center justify-between p-5 backdrop-blur-md' role='dialog' aria-modal='true' aria-label='Voice conversation'>
+      <div className='flex w-full items-center justify-between gap-3'>
+        <div>
+          <p className='text-base-content text-base font-semibold'>Voice conversation</p>
+          <p className='text-base-content/60 text-xs'>On-device speech + your ChatGPT plan</p>
+        </div>
+        <button type='button' onClick={() => { void cancel(); onClose(); }} aria-label='Close voice conversation' className='btn btn-ghost btn-circle'>
+          <X className='size-5' />
+        </button>
+      </div>
+      <div className='flex w-full flex-1 flex-col items-center justify-center gap-5 text-center'>
+        <div className='bg-primary/10 text-primary flex size-24 items-center justify-center rounded-full'>
+          {stage === 'speaking' ? <Volume2 className='size-12' /> : stage === 'error' ? <MicOff className='size-12' /> : <Mic className='size-12' />}
+        </div>
+        <p className='text-base-content font-medium'>{statusText}</p>
+        {transcript && <p className='text-base-content/80 line-clamp-5 max-w-sm text-sm'>You: {transcript}</p>}
+        {lastAnswer && stage === 'speaking' && <p className='text-base-content/70 line-clamp-6 max-w-sm text-sm'>{lastAnswer}</p>}
+        {error && <p role='alert' className='text-error max-w-sm text-sm'>{error}</p>}
+      </div>
+      <div className='flex w-full flex-col items-center gap-3 pb-3'>
+        <div className='flex items-center justify-center gap-3'>
+          {(stage === 'ready' || stage === 'error') && (
+            <button type='button' onClick={() => void startListening()} className='btn btn-primary btn-lg rounded-full'>
+              <Mic className='size-5' /> Start listening
+            </button>
+          )}
+          {stage === 'listening' && (
+            <button type='button' onClick={() => void cancel()} className='btn btn-outline btn-lg rounded-full'>
+              <MicOff className='size-5' /> Stop listening
+            </button>
+          )}
+          {stage === 'speaking' && (
+            <button type='button' onClick={() => void interrupt()} className='btn btn-primary btn-lg rounded-full'>
+              <Mic className='size-5' /> Interrupt and ask
+            </button>
+          )}
+          {stage === 'thinking' && (
+            <button type='button' onClick={() => { assistant.thread.cancelRun(); void cancel(); }} className='btn btn-outline btn-lg rounded-full'>
+              <RotateCcw className='size-5' /> Cancel response
+            </button>
+          )}
+        </div>
+        <label className='text-base-content/70 flex cursor-pointer items-center gap-2 text-sm'>
+          <input type='checkbox' checked={autoListen} onChange={(e) => setAutoListen(e.target.checked)} className='checkbox checkbox-sm' />
+          Listen again after each answer
+        </label>
+        <p className='text-base-content/45 max-w-xs text-center text-xs'>
+          Foreground only. Press Interrupt to talk over a response.
+          Your microphone audio stays with Android's on-device recognizer.
+        </p>
+      </div>
+    </div>
+  );
+}
