@@ -143,6 +143,11 @@ class OpenExternalUrlArgs {
 }
 
 @InvokeArg
+class CompanionVoiceStartArgs {
+    var language: String = ""
+}
+
+@InvokeArg
 class ShowLookupPopoverArgs {
     var word: String? = null
 }
@@ -314,10 +319,20 @@ interface KeyDownInterceptor {
   permissions = [
     Permission(strings = [Manifest.permission.MANAGE_EXTERNAL_STORAGE], alias = "manageStorage"),
     Permission(strings = [AnkiDroidLink.PERMISSION], alias = "anki"),
+    Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "companionMicrophone"),
   ]
 )
 class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     private var nativePaper: NativePaperTurn? = null
+    private var companionVoiceRecognizer: CompanionVoiceRecognizer? = null
+
+    private fun emitCompanionVoice(type: String, text: String?) {
+        val result = JSObject().apply {
+            put("type", type)
+            if (text != null) put("text", text)
+        }
+        triggerEvent("companion-voice", result)
+    }
     private val implementation = NativeBridge()
     private var webViewRef: WebView? = null
     private val billingManager by lazy {
@@ -390,6 +405,8 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     }
 
     override fun onDestroy() {
+        companionVoiceRecognizer?.close()
+        companionVoiceRecognizer = null
         nativePaper?.dispose(); nativePaper = null
         pageCovers.values.forEach { (popup, bitmap) ->
             popup.dismiss()
@@ -1429,6 +1446,51 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                 ret.put("manageStorage", "prompt")
                 invoke.resolve(ret)
             }
+        }
+    }
+
+    @Command
+    fun companion_request_microphone_permission(invoke: Invoke) {
+        if (getPermissionState("companionMicrophone") == PermissionState.GRANTED) {
+            invoke.resolve(JSObject().apply { put("granted", true) })
+        } else {
+            requestPermissionForAlias("companionMicrophone", invoke, "companionMicrophonePermissionCallback")
+        }
+    }
+
+    @PermissionCallback
+    private fun companionMicrophonePermissionCallback(invoke: Invoke) {
+        invoke.resolve(JSObject().apply {
+            put("granted", getPermissionState("companionMicrophone") == PermissionState.GRANTED)
+        })
+    }
+
+    @Command
+    fun companion_start_listening(invoke: Invoke) {
+        val args = invoke.parseArgs(CompanionVoiceStartArgs::class.java)
+        activity.runOnUiThread {
+            if (getPermissionState("companionMicrophone") != PermissionState.GRANTED) {
+                invoke.reject("Microphone permission is required")
+                return@runOnUiThread
+            }
+            try {
+                if (companionVoiceRecognizer == null) {
+                    companionVoiceRecognizer = CompanionVoiceRecognizer(activity, ::emitCompanionVoice)
+                }
+                val started = companionVoiceRecognizer!!.start(args.language)
+                invoke.resolve(JSObject().apply { put("success", started) })
+            } catch (_: Exception) {
+                invoke.reject("Unable to start on-device speech recognition")
+            }
+        }
+    }
+
+    @Command
+    fun companion_stop_listening(invoke: Invoke) {
+        activity.runOnUiThread {
+            companionVoiceRecognizer?.close()
+            emitCompanionVoice("stopped", null)
+            invoke.resolve(JSObject().apply { put("success", true) })
         }
     }
 
