@@ -32,6 +32,7 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
   const [lastAnswer, setLastAnswer] = useState('');
   const [error, setError] = useState('');
   const [autoListen, setAutoListen] = useState(true);
+  const [language, setLanguage] = useState('en-US');
 
   const alive = useRef(true);
   const pendingAnswer = useRef(false);
@@ -64,7 +65,7 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
       setStage('listening');
       const result = await invoke<{ success: boolean }>(
         'plugin:native-bridge|companion_start_listening',
-        { payload: { language: navigator.language || 'en-US' } },
+        { payload: { language } },
       );
       if (!result.success && alive.current) {
         setStage('error');
@@ -75,7 +76,7 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
       setStage('error');
       setError((e as Error).message || 'Could not start the microphone');
     }
-  }, []);
+  }, [language]);
 
   const stopSpeech = useCallback(async () => {
     speakController.current?.abort();
@@ -167,6 +168,7 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
       try {
         const speaker = speechClient.current ?? new NativeTTSClient();
         speechClient.current = speaker;
+        speaker.setPrimaryLang(language.split('-')[0] || 'en');
         if (!speaker.initialized && !(await speaker.init())) {
           throw new Error('Android text-to-speech is not available');
         }
@@ -196,7 +198,7 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
         setError((e as Error).message || 'Voice playback failed');
       }
     })();
-  }, [last?.id, running, startListening]);
+  }, [last?.id, running, startListening, language]);
 
   const cancel = async () => {
     pendingAnswer.current = false;
@@ -256,6 +258,20 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
             </button>
           )}
         </div>
+        <label className='text-base-content/70 flex items-center gap-2 text-sm'>
+          Speech language
+          <select
+            className='select select-bordered select-sm'
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            disabled={stage === 'listening' || stage === 'thinking'}
+            aria-label='Speech recognition language'
+          >
+            <option value='en-US'>English</option>
+            <option value='fr-FR'>Français</option>
+            <option value='ar-LB'>العربية</option>
+          </select>
+        </label>
         <label className='text-base-content/70 flex cursor-pointer items-center gap-2 text-sm'>
           <input type='checkbox' checked={autoListen} onChange={(e) => setAutoListen(e.target.checked)} className='checkbox checkbox-sm' />
           Listen again after each answer
