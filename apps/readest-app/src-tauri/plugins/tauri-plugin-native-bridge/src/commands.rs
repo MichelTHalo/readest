@@ -235,6 +235,29 @@ pub(crate) async fn open_external_url<R: Runtime>(
     app.native_bridge().open_external_url(payload)
 }
 
+/// Android permission prompt for foreground on-device microphone.
+#[command]
+pub(crate) async fn companion_request_microphone_permission<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<CompanionMicPermissionResponse> {
+    app.native_bridge().companion_request_microphone_permission()
+}
+
+#[command]
+pub(crate) async fn companion_start_listening<R: Runtime>(
+    app: AppHandle<R>,
+    payload: CompanionVoiceStartRequest,
+) -> Result<CompanionVoiceResponse> {
+    app.native_bridge().companion_start_listening(payload)
+}
+
+#[command]
+pub(crate) async fn companion_stop_listening<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<CompanionVoiceResponse> {
+    app.native_bridge().companion_stop_listening()
+}
+
 /// See [`ShowLookupPopoverRequest`] in `models.rs` for platform-by-
 /// platform behavior. The mobile bridge dispatches into the iOS /
 /// Android plugin; desktop returns `UnsupportedPlatformError` and the
