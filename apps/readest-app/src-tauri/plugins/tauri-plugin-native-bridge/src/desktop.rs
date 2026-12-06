@@ -216,6 +216,23 @@ impl<R: Runtime> NativeBridge<R> {
         Err(crate::Error::UnsupportedPlatformError)
     }
 
+    pub fn companion_request_microphone_permission(
+        &self,
+    ) -> crate::Result<CompanionMicPermissionResponse> {
+        Err(crate::Error::UnsupportedPlatformError)
+    }
+
+    pub fn companion_start_listening(
+        &self,
+        _payload: CompanionVoiceStartRequest,
+    ) -> crate::Result<CompanionVoiceResponse> {
+        Err(crate::Error::UnsupportedPlatformError)
+    }
+
+    pub fn companion_stop_listening(&self) -> crate::Result<CompanionVoiceResponse> {
+        Err(crate::Error::UnsupportedPlatformError)
+    }
+
     /// Desktop has no mobile-style "system dictionary intent" surface;
     /// macOS's HUD is invoked through a separate top-level Tauri
     /// command (`show_lookup_popover` in `src/macos/system_dictionary.rs`),
