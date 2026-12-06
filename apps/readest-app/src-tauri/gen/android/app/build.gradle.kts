@@ -27,6 +27,11 @@ android {
     if (keystorePropertiesFile.exists()) {
         keystoreProperties.load(FileInputStream(keystorePropertiesFile))
     }
+    // GitHub builds MUST sign with the explicitly restored keystore.
+    // Gradle/Tauri-generated debug keys change between CI machines.
+    val companionKeyStore = System.getenv("COMPANION_DEBUG_KEYSTORE")
+        ?.let { file(it) }
+        ?.takeIf { it.isFile }
     defaultConfig {
         // Plain-http LAN media servers (Audiobookshelf and friends) stream through
         // the webview audio element, which obeys this manifest flag; native plugin
@@ -70,6 +75,14 @@ android {
         }
     }
     signingConfigs {
+        if (companionKeyStore != null) {
+            create("companionDebug") {
+                storeFile = companionKeyStore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         if (keystorePropertiesFile.exists()) {
             create("signing") {
                 keyAlias = keystoreProperties["keyAlias"] as String
@@ -85,7 +98,9 @@ android {
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
-            if (keystorePropertiesFile.exists()) {
+            if (companionKeyStore != null) {
+                signingConfig = signingConfigs.getByName("companionDebug")
+            } else if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("signing")
             }
             packaging {
