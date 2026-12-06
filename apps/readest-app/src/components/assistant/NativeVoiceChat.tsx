@@ -180,7 +180,10 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
           .replace(/&/g, '&amp;')
           .replace(/</g, '&lt;')
           .replace(/>/g, '&gt;');
-        for await (const event of speaker.speak(spoken, controller.signal)) {
+        // Readest's native TTS parser speaks marked SSML spans. Plain text
+        // alone produces no marks and would yield silence.
+        const markedSSML = '<speak><mark name="companion-voice" />' + spoken + '</speak>';
+        for await (const event of speaker.speak(markedSSML, controller.signal)) {
           if (controller.signal.aborted || !alive.current) return;
           if (event.code === 'error') throw new Error(event.message || 'Speech playback failed');
         }
