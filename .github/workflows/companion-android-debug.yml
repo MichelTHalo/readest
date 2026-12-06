@@ -87,6 +87,8 @@ jobs:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
           COMPANION_BUILD_NUMBER: ${{ github.run_number }}
         run: |
+          export COMPANION_DEBUG_KEYSTORE="$HOME/.android/debug.keystore"
+          test -s "$COMPANION_DEBUG_KEYSTORE"
           cd apps/readest-app
           rm -rf src-tauri/gen/android
           pnpm tauri android init
@@ -106,6 +108,12 @@ jobs:
           test -x "$BUILD_TOOLS_DIR/aapt"
           test -x "$BUILD_TOOLS_DIR/apksigner"
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/companion-signature.txt
+          # Never publish an APK unless it was signed by the cached CI key.
+          EXPECTED=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android | awk '/SHA256:/{gsub(/:/,"",$2);print tolower($2);exit}')
+          ACTUAL=$(grep -m1 'Signer: certificate SHA-256 digest:' /tmp/companion-signature.txt | awk '{print $NF}')
+          echo "Expected signing certificate: $EXPECTED"
+          echo "APK signing certificate:      $ACTUAL"
+          test -n "$EXPECTED" && test "$EXPECTED" = "$ACTUAL"
           "$BUILD_TOOLS_DIR/aapt" dump badging "$APK" | head -n 2 | tee /tmp/companion-identity.txt
           grep -q "name='com.michelthalo.readestcompanion.preview'" /tmp/companion-identity.txt
           {
