@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, type FC } from 'react';
+import { useEffect, useRef, useState, type FC } from 'react';
 import {
   ActionBarPrimitive,
   AssistantIf,
@@ -22,11 +22,15 @@ import {
   CopyIcon,
   PencilIcon,
   RefreshCwIcon,
+  MicIcon,
   SquareIcon,
   Trash2Icon,
 } from 'lucide-react';
 
 import { MarkdownText } from './MarkdownText';
+import NativeVoiceChat from './NativeVoiceChat';
+import { useEnv } from '@/context/EnvContext';
+import { useSettingsStore } from '@/store/settingsStore';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -109,6 +113,12 @@ export const Thread: FC<ThreadProps> = ({
   isLoadingHistory = false,
   hasActiveConversation = false,
 }) => {
+  const { appService } = useEnv();
+  const { settings } = useSettingsStore();
+  const showCompanionVoice = !!appService?.isAndroidApp &&
+    settings?.aiSettings?.provider === 'chatgpt-plan' &&
+    settings?.aiSettings?.enabled === true;
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
   const isInitialMount = useRef(true);
   const messageCount = useThread((t) => t.messages.length);
@@ -163,6 +173,19 @@ export const Thread: FC<ThreadProps> = ({
   return (
     <ThreadPrimitive.Root className='bg-base-100 relative flex h-full w-full flex-col items-stretch px-3'>
       <LoadingOverlay isVisible={showLoading} />
+      {showCompanionVoice && !voiceOpen && (
+        <button
+          type='button'
+          className='btn btn-primary btn-sm absolute right-4 top-1 z-20 gap-1'
+          aria-label='Start voice conversation'
+          onClick={() => setVoiceOpen(true)}
+        >
+          <MicIcon className='size-4' /> Voice
+        </button>
+      )}
+      {showCompanionVoice && voiceOpen && (
+        <NativeVoiceChat onClose={() => setVoiceOpen(false)} />
+      )}
 
       {!hasActiveConversation && (
         <ThreadPrimitive.Empty>
