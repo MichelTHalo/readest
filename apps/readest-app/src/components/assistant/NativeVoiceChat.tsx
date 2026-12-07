@@ -9,7 +9,30 @@ import type { TTSVoice } from '@/services/tts/types';
 
 type VoiceStage = 'ready' | 'listening' | 'thinking' | 'speaking' | 'previewing' | 'error';
 
-const escapeForSpeech = (text: string) => '<speak><mark name="companion-voice" />' + text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</speak>';
+// Some on-device neural engines reject long utterances. Divide the response
+// into speech-sized phrases, preferably at a sentence or word boundary.
+function splitSpeech(text: string, maxLength = 280): string[] {
+  const segments: string[] = [];
+  let remaining = text.trim();
+  while (remaining.length > 0) {
+    if (remaining.length <= maxLength) {
+      segments.push(remaining);
+      break;
+    }
+    const candidate = remaining.slice(0, maxLength + 1);
+    const sentenceBoundary = Math.max(
+      candidate.lastIndexOf('. '), candidate.lastIndexOf('! '),
+      candidate.lastIndexOf('? '), candidate.lastIndexOf('؟ '),
+    );
+    const wordBoundary = candidate.lastIndexOf(' ');
+    const cut = sentenceBoundary >= maxLength * 0.4
+      ? sentenceBoundary + 1
+      : wordBoundary >= maxLength * 0.4 ? wordBoundary : maxLength;
+    segments.push(remaining.slice(0, cut).trim());
+    remaining = remaining.slice(cut).trim();
+  }
+  return segments.filter(Boolean);
+}
 
 const VOICE_LANGUAGES: Record<string, string> = { 'en-US': 'English', 'fr-FR': 'Français', 'ar-LB': 'العربية' };
 type NativeSpeechEvent = {
@@ -124,7 +147,10 @@ export default function NativeVoiceChat({
       if (!speaker.initialized && !(await speaker.init())) throw new Error('Android TTS is not available');
       speaker.setPrimaryLang(language.slice(0, 2));
       await speaker.setRate(rateRef.current);
-      for await (const event of speaker.speak(escapeForSpeech(sample), controller.signal, false, voiceRef.current || undefined)) {
+      for await (const event of speaker.speakMark(
+        { name: 'voice-preview', offset: 0, text: sample, language },
+        false, controller.signal, voiceRef.current,
+      )) {
         if (controller.signal.aborted || !alive.current) return;
         if (event.code === 'error') throw new Error(event.message || 'Voice preview failed');
       }
@@ -261,27 +287,54 @@ export default function NativeVoiceChat({
       try {
         const speaker = speechClient.current ?? new NativeTTSClient();
         speechClient.current = speaker;
-        speaker.setPrimaryLang(language.split('-')[0] || 'en');
-        await speaker.setRate(rateRef.current);
         if (!speaker.initialized && !(await speaker.init())) {
-          throw new Error('Android text-to-speech is not available');
+          throw new Error('Android text-to-speech could not initialize');
         }
-        // Strip markup and cap very long answers to avoid multi-minute monologues.
+        // Set rate only after the native TTS engine is initialized.
+        await speaker.setRate(rateRef.current);
+        speaker.setPrimaryLang(language);
+
         const spoken = answer
-          .replace(/\[[^\]]+\]\(([^)]+)\)/g, '$1')
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
           .replace(/[`*_#>]/g, ' ')
           .replace(/\s+/g, ' ')
           .trim()
-          .slice(0, 3000)
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;');
-        // Readest's native TTS parser speaks marked SSML spans. Plain text
-        // alone produces no marks and would yield silence.
-        const markedSSML = '<speak><mark name="companion-voice" />' + spoken + '</speak>';
-        for await (const event of speaker.speak(markedSSML, controller.signal, false, voiceRef.current || undefined)) {
+          .slice(0, 3200);
+        const segments = splitSpeech(spoken);
+        if (segments.length === 0) throw new Error('The answer had no speakable text');
+
+        const speakSegment = async (text: string, index: number, voiceId: string) => {
+          // A mark is plain text here. The native engine never receives XML.
+          // An empty voiceId explicitly chooses Android's real system voice.
+          for await (const event of speaker.speakMark(
+            { name: 'companion-' + index, offset: 0, text, language },
+            false, controller.signal, voiceId,
+          )) {
+            if (controller.signal.aborted || !alive.current) return;
+            if (event.code === 'error') {
+              throw new Error(event.message || 'Android TTS could not play this segment');
+            }
+          }
+        };
+
+        let selected = voiceRef.current;
+        let switchedToDefault = false;
+        for (let index = 0; index < segments.length; index++) {
           if (controller.signal.aborted || !alive.current) return;
-          if (event.code === 'error') throw new Error(event.message || 'Speech playback failed');
+          const segment = segments[index]!;
+          try {
+            await speakSegment(segment, index, selected);
+          } catch (originalError) {
+            if (controller.signal.aborted || !alive.current) return;
+            // A voice can be listed but not downloaded, or an external TTS
+            // engine can fail to synthesize its first request. Retry ONLY
+            // this segment once with Android's default voice.
+            if (!selected || switchedToDefault) throw originalError;
+            selected = '';
+            switchedToDefault = true;
+            await speaker.stop();
+            await speakSegment(segment, index, '');
+          }
         }
         if (!alive.current || controller.signal.aborted) return;
         setStage('ready');
@@ -325,6 +378,9 @@ export default function NativeVoiceChat({
         </div>
         {transcript && <p className='text-base-content/70 line-clamp-2 text-xs'>You: {transcript}</p>}
         {error && <p role='alert' className='text-error line-clamp-2 text-xs'>{error}</p>}
+        {stage === 'error' && lastAnswer && (
+          <p className='text-base-content/65 line-clamp-2 text-xs'>AI reply saved in chat: {lastAnswer}</p>
+        )}
         <div className='flex justify-center gap-2'>
           {(stage === 'ready' || stage === 'error') && (
             <button type='button' className='btn btn-primary btn-sm rounded-full' onClick={() => void startListening()}><Mic className='size-4' /> Talk</button>
