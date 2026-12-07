@@ -70,6 +70,28 @@ const Notebook: React.FC = () => {
   // tablet a panel that can pin beside the page (#7730).
   const isMobile = window.innerWidth < 640;
   const [isFullHeightInMobile, setIsFullHeightInMobile] = useState(isMobile);
+  // Mobile AI conversations open as a resizable bottom panel, leaving the
+  // document visible and interactive above it. Other notebook tabs retain
+  // Readest's original full-screen sheet behavior.
+  const [aiPanelPercent, setAiPanelPercent] = useState(55);
+  const isCompactAiPanel = isMobile && notebookActiveTab === 'ai' && !isNotebookPinned;
+
+  const startAiPanelResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!isCompactAiPanel) return;
+    event.preventDefault();
+    const update = (pointer: PointerEvent) => {
+      const percent = Math.round(((window.innerHeight - pointer.clientY) / window.innerHeight) * 100);
+      setAiPanelPercent(Math.max(28, Math.min(90, percent)));
+    };
+    const stop = () => {
+      window.removeEventListener('pointermove', update);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+    window.addEventListener('pointermove', update);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  };
 
   const hideNotebook = useCallback(() => {
     if (sideBarBookKey) void flushNotebookDocument(sideBarBookKey);
@@ -210,7 +232,7 @@ const Notebook: React.FC = () => {
 
   return isNotebookVisible ? (
     <>
-      {!isNotebookPinned && (
+      {!isNotebookPinned && !isCompactAiPanel && (
         <Overlay
           className={clsx('z-[45]', viewSettings?.isEink ? '' : 'bg-black/50 sm:bg-black/20')}
           onDismiss={hideNotebook}
@@ -222,6 +244,7 @@ const Notebook: React.FC = () => {
           'notebook-container flex min-w-60 select-none flex-col',
           uiRtl ? 'left-0' : 'right-0',
           'full-height font-sans text-base font-normal transition-[padding-top] duration-300 sm:text-sm',
+          isCompactAiPanel && 'rounded-t-2xl border-t border-base-content/10',
           viewSettings?.isEink ? 'bg-base-100' : 'bg-base-200',
           appService?.hasRoundedWindow && 'rounded-window-top-right rounded-window-bottom-right',
           isNotebookPinned ? 'z-20' : 'z-[45] shadow-2xl',
@@ -235,7 +258,15 @@ const Notebook: React.FC = () => {
           width: isMobile ? '100%' : notebookWidth,
           maxWidth: isMobile ? '100%' : `${MAX_NOTEBOOK_WIDTH * 100}%`,
           position: isMobile ? 'fixed' : isNotebookPinned ? 'relative' : 'absolute',
-          paddingTop: `${getPanelTopInset({
+          ...(isCompactAiPanel ? {
+            height: `${aiPanelPercent}dvh`,
+            minHeight: '28dvh',
+            maxHeight: '90dvh',
+            bottom: 0,
+            top: 'auto',
+            overflow: 'hidden' as const,
+          } : {}),
+          paddingTop: `${isCompactAiPanel ? 0 : getPanelTopInset({
             isMobile,
             isFullHeightInMobile,
             systemUIVisible,
@@ -276,7 +307,32 @@ const Notebook: React.FC = () => {
           onKeyDown={handleDragKeyDown}
         />
         <div className='shrink-0'>
-          {isMobile && (
+          {isCompactAiPanel ? (
+            <div className='flex h-7 shrink-0 items-center justify-between px-3'>
+              <div
+                role='slider'
+                tabIndex={0}
+                aria-label='Resize AI conversation'
+                aria-orientation='vertical'
+                aria-valuemin={28}
+                aria-valuemax={90}
+                aria-valuenow={aiPanelPercent}
+                className='flex h-full flex-1 touch-none cursor-row-resize items-center justify-center'
+                onPointerDown={startAiPanelResize}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowUp') setAiPanelPercent((n) => Math.min(90, n + 5));
+                  if (e.key === 'ArrowDown') setAiPanelPercent((n) => Math.max(28, n - 5));
+                }}
+              >
+                <div className='bg-base-content/50 h-1 w-10 rounded-full' />
+              </div>
+              <div className='flex gap-1 text-[10px]'>
+                <button type='button' className='btn btn-ghost btn-xs' onClick={() => setAiPanelPercent(38)}>Small</button>
+                <button type='button' className='btn btn-ghost btn-xs' onClick={() => setAiPanelPercent(60)}>Medium</button>
+                <button type='button' className='btn btn-ghost btn-xs' onClick={() => setAiPanelPercent(88)}>Large</button>
+              </div>
+            </div>
+          ) : isMobile ? (
             <div
               role='slider'
               tabIndex={0}
@@ -289,7 +345,7 @@ const Notebook: React.FC = () => {
             >
               <div className='bg-base-content/50 h-1 w-10 rounded-full' />
             </div>
-          )}
+          ) : null}
           <NotebookHeader
             bookKey={sideBarBookKey}
             activeTab={notebookActiveTab}
