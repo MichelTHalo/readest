@@ -229,12 +229,12 @@ export class NativeTTSClient implements TTSClient {
     }
   }
 
-  async *speak(ssml: string, signal: AbortSignal, preload: boolean = false) {
+  async *speak(ssml: string, signal: AbortSignal, preload: boolean = false, companionVoiceId?: string) {
     const { marks } = parseSSMLMarks(ssml, this.#primaryLang);
 
     for (const mark of marks) {
       if (!preload) this.controller?.dispatchSpeakMark(mark);
-      for await (const ev of this.speakMark(mark, preload, signal)) {
+      for await (const ev of this.speakMark(mark, preload, signal, companionVoiceId)) {
         if (signal.aborted) {
           yield { code: 'error', message: 'Aborted' } as TTSMessageEvent;
           return;
