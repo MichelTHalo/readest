@@ -246,7 +246,8 @@ const Notebook: React.FC = () => {
         className={clsx(
           'notebook-container flex min-w-60 select-none flex-col',
           uiRtl ? 'left-0' : 'right-0',
-          'full-height font-sans text-base font-normal transition-[padding-top] duration-300 sm:text-sm',
+          isCompactAiPanel ? 'h-auto' : 'full-height',
+          'font-sans text-base font-normal transition-[padding-top] duration-300 sm:text-sm',
           isCompactAiPanel && 'rounded-t-2xl border-t border-base-content/10',
           viewSettings?.isEink ? 'bg-base-100' : 'bg-base-200',
           appService?.hasRoundedWindow && 'rounded-window-top-right rounded-window-bottom-right',
