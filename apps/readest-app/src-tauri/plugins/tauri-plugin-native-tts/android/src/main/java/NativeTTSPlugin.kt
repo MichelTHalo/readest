@@ -84,7 +84,8 @@ class SetPitchArgs(
 
 @InvokeArg
 class SetVoiceArgs(
-    val voice: String? = null
+    val voice: String? = null,
+    val language: String? = null
 )
 
 @InvokeArg
@@ -348,7 +349,17 @@ class NativeTTSPlugin(private val activity: Activity) : Plugin(activity) {
             override fun onError(utteranceId: String?, errorCode: Int) {
                 utteranceId?.let { id ->
                     isSpeaking.set(false)
-                    sendEvent(id, TTSMessageEvent("error", "TTS playback error:$errorCode"))
+                    val explanation = when (errorCode) {
+                        TextToSpeech.ERROR_NETWORK -> "Network unavailable for selected TTS voice"
+                        TextToSpeech.ERROR_NETWORK_TIMEOUT -> "TTS network request timed out"
+                        TextToSpeech.ERROR_SYNTHESIS -> "Selected TTS engine could not synthesize this text"
+                        TextToSpeech.ERROR_SERVICE -> "TTS engine service failed"
+                        TextToSpeech.ERROR_OUTPUT -> "TTS audio output failed"
+                        TextToSpeech.ERROR_NOT_INSTALLED_YET -> "Selected voice data is not installed yet"
+                        TextToSpeech.ERROR_INVALID_REQUEST -> "TTS engine rejected the speech request"
+                        else -> "Android TTS playback error"
+                    }
+                    sendEvent(id, TTSMessageEvent("error", "$explanation (code $errorCode)"))
                     closeEventChannel(id)
                 }
             }
@@ -546,10 +557,36 @@ class NativeTTSPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(SetVoiceArgs::class.java)
         coroutineScope.launch {
             try {
-                if (!isInitialized.get()) {
-                    initializeTTS()
+                if (!isInitialized.get() && !initializeTTS()) {
+                    invoke.reject("Android text-to-speech is not initialized")
+                    return@launch
                 }
-                val voices = textToSpeech?.voices
+                val engine = textToSpeech
+                if (engine == null) {
+                    invoke.reject("Android text-to-speech engine is unavailable")
+                    return@launch
+                }
+                if (args.voice.isNullOrBlank()) {
+                    // Android's true default for this language, not the first
+                    // enumerated voice (which might be unavailable or network-only).
+                    val locale = args.language?.takeIf { it.isNotBlank() }
+                        ?.let { Locale.forLanguageTag(it) }
+                    val result = if (locale != null) engine.setLanguage(locale)
+                        else TextToSpeech.LANG_NOT_SUPPORTED
+                    if (result >= TextToSpeech.LANG_AVAILABLE) {
+                        invoke.resolve()
+                        return@launch
+                    }
+                    val defaultVoice = engine.defaultVoice
+                    if (defaultVoice != null &&
+                        engine.setVoice(defaultVoice) == TextToSpeech.SUCCESS) {
+                        invoke.resolve()
+                    } else {
+                        invoke.reject("No Android TTS voice installed for this language")
+                    }
+                    return@launch
+                }
+                val voices = engine.voices
                 val targetVoice = voices?.find { voice ->
                     val languageTag = voice.locale.toLanguageTag()
                     voice.name == args.voice || (languageTag.contains(voice.name) && languageTag == args.voice)
