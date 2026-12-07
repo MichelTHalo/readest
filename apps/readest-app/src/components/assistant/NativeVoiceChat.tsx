@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { addPluginListener, invoke, type PluginListener } from '@tauri-apps/api/core';
 import { useAssistantRuntime, useThread } from '@assistant-ui/react';
-import { Mic, MicOff, X, Volume2, RotateCcw } from 'lucide-react';
+import { Mic, MicOff, X, Volume2, RotateCcw, Maximize2 } from 'lucide-react';
 import { NativeTTSClient } from '@/services/tts/NativeTTSClient';
 import type { TTSVoice } from '@/services/tts/types';
 
@@ -28,7 +28,17 @@ type NativeSpeechEvent = {
  * not OpenAI's separately billed Realtime voice API. The installed Android
  * recognition service may be proprietary, even though our app code is OSS.
  */
-export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
+export default function NativeVoiceChat({
+  onClose,
+  autoStart = false,
+  compact = false,
+  onExpand,
+}: {
+  onClose: () => void;
+  autoStart?: boolean;
+  compact?: boolean;
+  onExpand?: () => void;
+}) {
   const assistant = useAssistantRuntime();
   const running = useThread((t) => t.isRunning);
   const last = useThread((t) => t.messages.at(-1));
@@ -207,8 +217,12 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
     void addPluginListener<NativeSpeechEvent>('native-bridge', 'companion-voice', (e) => {
       handlerRef.current(e);
     }).then((listener) => {
-      if (alive.current) subscription = listener;
-      else listener.unregister();
+      if (alive.current) {
+        subscription = listener;
+        // Start after the event listener has registered; otherwise Android
+        // may deliver the final transcript before JS is ready to receive it.
+        if (autoStart) void startListening();
+      } else listener.unregister();
     }).catch((e) => {
       if (alive.current) {
         setError((e as Error).message || 'Android microphone listener unavailable');
@@ -222,7 +236,7 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
       void speechClient.current?.shutdown();
       void invoke('plugin:native-bridge|companion_stop_listening').catch(() => undefined);
     };
-  }, []);
+  }, [autoStart, startListening]);
 
   // Speak a completed NEW assistant answer once. Ignore older chat messages.
   useEffect(() => {
@@ -295,6 +309,39 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
     previewing: 'Previewing the selected voice',
     error: 'Voice mode needs attention',
   }[stage];
+
+  if (compact) {
+    return (
+      <div className='bg-base-100 absolute inset-0 z-30 flex min-h-0 flex-col justify-between rounded-xl p-3' role='region' aria-label='Voice conversation dock'>
+        <div className='flex items-center justify-between gap-2'>
+          <div className='min-w-0'>
+            <p className='truncate text-sm font-medium'>Voice with ChatGPT</p>
+            <p className='text-base-content/65 truncate text-xs'>{statusText}</p>
+          </div>
+          <div className='flex items-center gap-1'>
+            <button type='button' className='btn btn-ghost btn-circle btn-sm' onClick={onExpand} aria-label='Expand voice conversation'><Maximize2 className='size-4' /></button>
+            <button type='button' className='btn btn-ghost btn-circle btn-sm' onClick={() => { void cancel(); onClose(); }} aria-label='Close voice conversation'><X className='size-4' /></button>
+          </div>
+        </div>
+        {transcript && <p className='text-base-content/70 line-clamp-2 text-xs'>You: {transcript}</p>}
+        {error && <p role='alert' className='text-error line-clamp-2 text-xs'>{error}</p>}
+        <div className='flex justify-center gap-2'>
+          {(stage === 'ready' || stage === 'error') && (
+            <button type='button' className='btn btn-primary btn-sm rounded-full' onClick={() => void startListening()}><Mic className='size-4' /> Talk</button>
+          )}
+          {stage === 'listening' && (
+            <button type='button' className='btn btn-outline btn-sm rounded-full' onClick={() => void cancel()}><MicOff className='size-4' /> Stop</button>
+          )}
+          {(stage === 'speaking' || stage === 'previewing') && (
+            <button type='button' className='btn btn-primary btn-sm rounded-full' onClick={() => void interrupt()}><Mic className='size-4' /> Interrupt</button>
+          )}
+          {stage === 'thinking' && (
+            <button type='button' className='btn btn-outline btn-sm rounded-full' onClick={() => { assistant.thread.cancelRun(); void cancel(); }}><RotateCcw className='size-4' /> Cancel</button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
