@@ -148,7 +148,10 @@ const Notebook: React.FC = () => {
 
   useEffect(() => {
     const onNavigate = () => {
-      if (!useNotebookStore.getState().isNotebookPinned) hideNotebook();
+      const current = useNotebookStore.getState();
+      // Keep mobile AI discussion open while the reader changes pages.
+      // Other Notebook tabs retain Readest's original dismiss-on-navigate behavior.
+      if (!current.isNotebookPinned && current.notebookActiveTab !== 'ai') hideNotebook();
     };
     eventDispatcher.on('navigate', onNavigate);
     return () => eventDispatcher.off('navigate', onNavigate);
@@ -350,7 +353,7 @@ const Notebook: React.FC = () => {
             bookKey={sideBarBookKey}
             activeTab={notebookActiveTab}
             isPinned={isNotebookPinned}
-            isFullScreenMobile={isMobile && isFullHeightInMobile}
+            isFullScreenMobile={isMobile && isFullHeightInMobile && !isCompactAiPanel}
             handleClose={hideNotebook}
             handleTogglePin={handleTogglePin}
           />
