@@ -5,8 +5,13 @@ import { addPluginListener, invoke, type PluginListener } from '@tauri-apps/api/
 import { useAssistantRuntime, useThread } from '@assistant-ui/react';
 import { Mic, MicOff, X, Volume2, RotateCcw } from 'lucide-react';
 import { NativeTTSClient } from '@/services/tts/NativeTTSClient';
+import type { TTSVoice } from '@/services/tts/types';
 
-type VoiceStage = 'ready' | 'listening' | 'thinking' | 'speaking' | 'error';
+type VoiceStage = 'ready' | 'listening' | 'thinking' | 'speaking' | 'previewing' | 'error';
+
+const escapeForSpeech = (text: string) => '<speak><mark name="companion-voice" />' + text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</speak>';
+
+const VOICE_LANGUAGES: Record<string, string> = { 'en-US': 'English', 'fr-FR': 'Français', 'ar-LB': 'العربية' };
 type NativeSpeechEvent = {
   type: 'listening' | 'speaking-input' | 'partial' | 'processing' | 'final' | 'error' | 'stopped';
   text?: string;
@@ -33,6 +38,10 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [autoListen, setAutoListen] = useState(true);
   const [language, setLanguage] = useState('en-US');
+  const [voices, setVoices] = useState<TTSVoice[]>([]);
+  const [selectedVoice, setSelectedVoice] = useState('');
+  const [voiceRate, setVoiceRate] = useState(1);
+  const [loadingVoices, setLoadingVoices] = useState(true);
 
   const alive = useRef(true);
   const pendingAnswer = useRef(false);
@@ -42,11 +51,81 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
   const speechClient = useRef<NativeTTSClient | null>(null);
   const stageRef = useRef<VoiceStage>('ready');
   const autoRef = useRef(autoListen);
+  const voiceRef = useRef(selectedVoice);
+  const rateRef = useRef(voiceRate);
   const handlerRef = useRef<(event: NativeSpeechEvent) => void>(() => undefined);
 
   latestMessageId.current = last?.id ?? null;
   stageRef.current = stage;
   autoRef.current = autoListen;
+  voiceRef.current = selectedVoice;
+  rateRef.current = voiceRate;
+
+  useEffect(() => {
+    // Voice settings are local to this reader app, not the ChatGPT account.
+    try {
+      setSelectedVoice(localStorage.getItem('readest-companion-voice-' + language) ?? '');
+    } catch { setSelectedVoice(''); }
+  }, [language]);
+
+  useEffect(() => {
+    let active = true;
+    const speaker = speechClient.current ?? new NativeTTSClient();
+    speechClient.current = speaker;
+    void (async () => {
+      try {
+        if (!speaker.initialized && !(await speaker.init())) {
+          throw new Error('Android TTS is not available');
+        }
+        const available = await speaker.getAllVoices();
+        if (active) setVoices(available);
+      } catch {
+        if (active) setVoices([]);
+      } finally {
+        if (active) setLoadingVoices(false);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const availableVoices = voices
+    .filter((voice) => !voice.disabled && voice.lang.toLowerCase().startsWith(language.slice(0, 2).toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const chooseVoice = (id: string) => {
+    setSelectedVoice(id);
+    try { localStorage.setItem('readest-companion-voice-' + language, id); } catch { /* optional */ }
+  };
+
+  const previewVoice = async () => {
+    if (!alive.current || !['ready', 'error'].includes(stageRef.current)) return;
+    const sample = language.startsWith('fr')
+      ? 'Bonjour, nous pouvons discuter de ce passage ensemble.'
+      : language.startsWith('ar')
+        ? 'مرحباً، يمكننا مناقشة هذه الفقرة معاً.'
+        : 'Hello, we can discuss this passage together.';
+    setStage('previewing');
+    setError('');
+    const controller = new AbortController();
+    speakController.current = controller;
+    try {
+      const speaker = speechClient.current ?? new NativeTTSClient();
+      speechClient.current = speaker;
+      if (!speaker.initialized && !(await speaker.init())) throw new Error('Android TTS is not available');
+      speaker.setPrimaryLang(language.slice(0, 2));
+      await speaker.setRate(rateRef.current);
+      for await (const event of speaker.speak(escapeForSpeech(sample), controller.signal, false, voiceRef.current || undefined)) {
+        if (controller.signal.aborted || !alive.current) return;
+        if (event.code === 'error') throw new Error(event.message || 'Voice preview failed');
+      }
+      if (!controller.signal.aborted && alive.current) setStage('ready');
+    } catch (e) {
+      if (alive.current && !controller.signal.aborted) {
+        setStage('error');
+        setError((e as Error).message || 'Voice preview failed');
+      }
+    }
+  };
 
   const startListening = useCallback(async () => {
     if (!alive.current) return;
@@ -169,6 +248,7 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
         const speaker = speechClient.current ?? new NativeTTSClient();
         speechClient.current = speaker;
         speaker.setPrimaryLang(language.split('-')[0] || 'en');
+        await speaker.setRate(rateRef.current);
         if (!speaker.initialized && !(await speaker.init())) {
           throw new Error('Android text-to-speech is not available');
         }
@@ -185,7 +265,7 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
         // Readest's native TTS parser speaks marked SSML spans. Plain text
         // alone produces no marks and would yield silence.
         const markedSSML = '<speak><mark name="companion-voice" />' + spoken + '</speak>';
-        for await (const event of speaker.speak(markedSSML, controller.signal)) {
+        for await (const event of speaker.speak(markedSSML, controller.signal, false, voiceRef.current || undefined)) {
           if (controller.signal.aborted || !alive.current) return;
           if (event.code === 'error') throw new Error(event.message || 'Speech playback failed');
         }
@@ -212,74 +292,110 @@ export default function NativeVoiceChat({ onClose }: { onClose: () => void }) {
     listening: 'Listening… speak naturally',
     thinking: 'ChatGPT is preparing an answer…',
     speaking: 'Reading the answer aloud',
+    previewing: 'Previewing the selected voice',
     error: 'Voice mode needs attention',
   }[stage];
 
   return (
-    <div className='bg-base-100/95 absolute inset-0 z-30 flex flex-col items-center justify-between p-5 backdrop-blur-md' role='dialog' aria-modal='true' aria-label='Voice conversation'>
-      <div className='flex w-full items-center justify-between gap-3'>
-        <div>
-          <p className='text-base-content text-base font-semibold'>Voice conversation</p>
-          <p className='text-base-content/60 text-xs'>On-device speech + your ChatGPT plan</p>
+    <div
+      className='bg-base-100 absolute inset-0 z-30 flex min-h-0 flex-col overflow-y-auto p-3'
+      role='dialog'
+      aria-label='Voice conversation'
+    >
+      <div className='flex shrink-0 items-center justify-between gap-2'>
+        <div className='min-w-0'>
+          <p className='text-base-content text-sm font-semibold'>Voice conversation</p>
+          <p className='text-base-content/60 text-xs'>{statusText}</p>
         </div>
-        <button type='button' onClick={() => { void cancel(); onClose(); }} aria-label='Close voice conversation' className='btn btn-ghost btn-circle'>
-          <X className='size-5' />
+        <button type='button' onClick={() => { void cancel(); onClose(); }} aria-label='Close voice conversation' className='btn btn-ghost btn-circle btn-sm'>
+          <X className='size-4' />
         </button>
       </div>
-      <div className='flex w-full flex-1 flex-col items-center justify-center gap-5 text-center'>
-        <div className='bg-primary/10 text-primary flex size-24 items-center justify-center rounded-full'>
-          {stage === 'speaking' ? <Volume2 className='size-12' /> : stage === 'error' ? <MicOff className='size-12' /> : <Mic className='size-12' />}
+
+      {(transcript || error || (stage === 'speaking' && lastAnswer)) && (
+        <div className='bg-base-200/70 my-2 max-h-24 shrink-0 overflow-y-auto rounded-lg p-2 text-xs'>
+          {transcript && <p className='text-base-content/80'>You: {transcript}</p>}
+          {stage === 'speaking' && lastAnswer && <p className='text-base-content/70 mt-1'>AI: {lastAnswer}</p>}
+          {error && <p role='alert' className='text-error mt-1'>{error}</p>}
         </div>
-        <p className='text-base-content font-medium'>{statusText}</p>
-        {transcript && <p className='text-base-content/80 line-clamp-5 max-w-sm text-sm'>You: {transcript}</p>}
-        {lastAnswer && stage === 'speaking' && <p className='text-base-content/70 line-clamp-6 max-w-sm text-sm'>{lastAnswer}</p>}
-        {error && <p role='alert' className='text-error max-w-sm text-sm'>{error}</p>}
+      )}
+
+      <div className='my-auto flex shrink-0 flex-col items-center gap-2 py-2'>
+        {(stage === 'ready' || stage === 'error') && (
+          <button type='button' onClick={() => void startListening()} className='btn btn-primary btn-sm rounded-full'>
+            <Mic className='size-4' /> Start listening
+          </button>
+        )}
+        {stage === 'listening' && (
+          <button type='button' onClick={() => void cancel()} className='btn btn-outline btn-sm rounded-full'>
+            <MicOff className='size-4' /> Stop listening
+          </button>
+        )}
+        {(stage === 'speaking' || stage === 'previewing') && (
+          <button type='button' onClick={() => void interrupt()} className='btn btn-primary btn-sm rounded-full'>
+            <Mic className='size-4' /> Interrupt and ask
+          </button>
+        )}
+        {stage === 'thinking' && (
+          <button type='button' onClick={() => { assistant.thread.cancelRun(); void cancel(); }} className='btn btn-outline btn-sm rounded-full'>
+            <RotateCcw className='size-4' /> Cancel response
+          </button>
+        )}
       </div>
-      <div className='flex w-full flex-col items-center gap-3 pb-3'>
-        <div className='flex items-center justify-center gap-3'>
-          {(stage === 'ready' || stage === 'error') && (
-            <button type='button' onClick={() => void startListening()} className='btn btn-primary btn-lg rounded-full'>
-              <Mic className='size-5' /> Start listening
-            </button>
-          )}
-          {stage === 'listening' && (
-            <button type='button' onClick={() => void cancel()} className='btn btn-outline btn-lg rounded-full'>
-              <MicOff className='size-5' /> Stop listening
-            </button>
-          )}
-          {stage === 'speaking' && (
-            <button type='button' onClick={() => void interrupt()} className='btn btn-primary btn-lg rounded-full'>
-              <Mic className='size-5' /> Interrupt and ask
-            </button>
-          )}
-          {stage === 'thinking' && (
-            <button type='button' onClick={() => { assistant.thread.cancelRun(); void cancel(); }} className='btn btn-outline btn-lg rounded-full'>
-              <RotateCcw className='size-5' /> Cancel response
-            </button>
-          )}
+
+      <div className='flex shrink-0 flex-col gap-2 border-t border-base-content/10 pt-2'>
+        <div className='grid grid-cols-2 items-center gap-2'>
+          <label className='text-base-content/70 flex flex-col gap-1 text-xs'>
+            Discussion language
+            <select
+              className='select select-bordered select-sm w-full'
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+              disabled={stage === 'listening' || stage === 'thinking' || stage === 'speaking' || stage === 'previewing'}
+              aria-label='Speech recognition language'
+            >
+              {Object.entries(VOICE_LANGUAGES).map(([code, label]) => (
+                <option key={code} value={code}>{label}</option>
+              ))}
+            </select>
+          </label>
+          <label className='text-base-content/70 flex flex-col gap-1 text-xs'>
+            Speaking speed
+            <select className='select select-bordered select-sm w-full' value={voiceRate} onChange={(e) => setVoiceRate(Number(e.target.value))} aria-label='Speaking speed'>
+              <option value={0.85}>Relaxed</option>
+              <option value={1}>Normal</option>
+              <option value={1.1}>Faster</option>
+            </select>
+          </label>
         </div>
-        <label className='text-base-content/70 flex items-center gap-2 text-sm'>
-          Speech language
-          <select
-            className='select select-bordered select-sm'
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
-            disabled={stage === 'listening' || stage === 'thinking'}
-            aria-label='Speech recognition language'
-          >
-            <option value='en-US'>English</option>
-            <option value='fr-FR'>Français</option>
-            <option value='ar-LB'>العربية</option>
-          </select>
+        <label className='text-base-content/70 flex flex-col gap-1 text-xs'>
+          Voice on your phone
+          <div className='flex gap-2'>
+            <select
+              aria-label='Choose voice'
+              className='select select-bordered select-sm min-w-0 flex-1'
+              value={availableVoices.some((v) => v.id === selectedVoice) ? selectedVoice : ''}
+              onChange={(e) => chooseVoice(e.target.value)}
+            >
+              <option value=''>System default</option>
+              {availableVoices.map((voice) => (
+                <option key={voice.id} value={voice.id}>{voice.name} ({voice.lang})</option>
+              ))}
+            </select>
+            <button type='button' className='btn btn-outline btn-sm' disabled={stage !== 'ready' && stage !== 'error'} onClick={() => void previewVoice()} aria-label='Preview selected voice'>
+              <Volume2 className='size-4' /> Preview
+            </button>
+          </div>
         </label>
-        <label className='text-base-content/70 flex cursor-pointer items-center gap-2 text-sm'>
-          <input type='checkbox' checked={autoListen} onChange={(e) => setAutoListen(e.target.checked)} className='checkbox checkbox-sm' />
+        {availableVoices.length === 0 && (
+          <p className='text-base-content/50 text-[11px]'>
+            {loadingVoices ? 'Loading installed voices…' : 'No additional voices found for this language. Try Android text-to-speech settings.'}
+          </p>
+        )}
+        <label className='text-base-content/70 flex cursor-pointer items-center gap-2 text-xs'>
+          <input type='checkbox' checked={autoListen} onChange={(e) => setAutoListen(e.target.checked)} className='checkbox checkbox-xs' />
           Listen again after each answer
         </label>
-        <p className='text-base-content/45 max-w-xs text-center text-xs'>
-          Foreground only. Press Interrupt to talk over a response.
-          Your microphone audio stays with Android's on-device recognizer.
-        </p>
       </div>
     </div>
   );
