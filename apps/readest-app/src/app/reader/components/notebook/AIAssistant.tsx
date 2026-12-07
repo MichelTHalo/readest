@@ -186,10 +186,10 @@ const AIAssistantChat = ({
 
     return {
       async load() {
-        // storedMessages are already loaded by aiChatStore when conversation is selected
-        return {
-          messages: convertToExportedMessages(storedMessages),
-        };
+        // Read from the durable database for the selected book conversation.
+        // Avoid capturing a stale React render's message snapshot.
+        const messages = await aiStore.getMessages(activeConversationId);
+        return { messages: convertToExportedMessages(messages) };
       },
       async append(item) {
         // item is ExportedMessageRepositoryItem - access the actual message via .message
@@ -214,7 +214,7 @@ const AIAssistantChat = ({
         }
       },
     };
-  }, [activeConversationId, storedMessages, addMessage]);
+  }, [activeConversationId, addMessage]);
 
   if (!historyReady || !activeConversationId || isLoadingHistory) {
     return <div className='text-base-content/60 flex h-full items-center justify-center p-4 text-sm'>Loading saved discussion…</div>;
