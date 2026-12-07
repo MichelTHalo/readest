@@ -31,6 +31,7 @@ import { MarkdownText } from './MarkdownText';
 import NativeVoiceChat from './NativeVoiceChat';
 import { useEnv } from '@/context/EnvContext';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useNotebookStore } from '@/store/notebookStore';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -118,7 +119,22 @@ export const Thread: FC<ThreadProps> = ({
   const showCompanionVoice = !!appService?.isAndroidApp &&
     settings?.aiSettings?.provider === 'chatgpt-plan' &&
     settings?.aiSettings?.enabled === true;
-  const [voiceOpen, setVoiceOpen] = useState(false);
+  const voiceDockActive = useNotebookStore((state) => state.isVoiceDockActive);
+  const setVoiceDockActive = useNotebookStore((state) => state.setVoiceDockActive);
+  const setNotebookVisible = useNotebookStore((state) => state.setNotebookVisible);
+  // A direct mic tap mounts the chat already in voice mode, without showing
+  // an intermediate Start Voice button or the full Notebook UI.
+  const [voiceOpen, setVoiceOpen] = useState(() => useNotebookStore.getState().isVoiceDockActive);
+  useEffect(() => {
+    if (voiceDockActive) setVoiceOpen(true);
+  }, [voiceDockActive]);
+  const closeVoice = () => {
+    setVoiceOpen(false);
+    if (useNotebookStore.getState().isVoiceDockActive) {
+      setVoiceDockActive(false);
+      setNotebookVisible(false);
+    }
+  };
   const viewportRef = useRef<HTMLDivElement>(null);
   const isInitialMount = useRef(true);
   const messageCount = useThread((t) => t.messages.length);
@@ -184,7 +200,7 @@ export const Thread: FC<ThreadProps> = ({
         </button>
       )}
       {showCompanionVoice && voiceOpen && (
-        <NativeVoiceChat onClose={() => setVoiceOpen(false)} />
+        <NativeVoiceChat onClose={closeVoice} autoStart compact={voiceDockActive} onExpand={() => setVoiceDockActive(false)} />
       )}
 
       {!hasActiveConversation && (
