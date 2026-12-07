@@ -126,8 +126,15 @@ export class NativeTTSClient implements TTSClient {
       return;
     }
     const { language: voiceLang } = mark;
-    if (previewVoice) {
-      await invoke('plugin:native-tts|set_voice', { payload: { voice: previewVoice } });
+    // An explicit empty voice means use Android's actual default TTS voice
+    // for this language. Previously this fell through to the first voice in
+    // the enumeration, which may be an unavailable or network-only voice.
+    if (previewVoice !== undefined) {
+      await invoke('plugin:native-tts|set_voice', {
+        payload: { voice: previewVoice, language: voiceLang },
+      });
+      this.#currentVoiceId = previewVoice;
+      this.#speakingLang = voiceLang;
     } else {
       const voiceId = await this.getVoiceIdFromLang(voiceLang);
       this.#currentVoiceId = voiceId;
