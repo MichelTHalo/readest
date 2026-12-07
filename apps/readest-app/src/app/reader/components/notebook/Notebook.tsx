@@ -49,6 +49,7 @@ const Notebook: React.FC = () => {
     notebookWidth,
     isNotebookVisible,
     isNotebookPinned,
+    isVoiceDockActive,
     notebookActiveTab,
     getNotebookWidth,
     setNotebookWidth,
@@ -75,6 +76,7 @@ const Notebook: React.FC = () => {
   // Readest's original full-screen sheet behavior.
   const [aiPanelPercent, setAiPanelPercent] = useState(55);
   const isCompactAiPanel = isMobile && notebookActiveTab === 'ai' && !isNotebookPinned;
+  const isVoiceDock = isCompactAiPanel && isVoiceDockActive;
 
   const startAiPanelResize = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!isCompactAiPanel) return;
@@ -249,6 +251,7 @@ const Notebook: React.FC = () => {
           isCompactAiPanel ? 'h-auto' : 'full-height',
           'font-sans text-base font-normal transition-[padding-top] duration-300 sm:text-sm',
           isCompactAiPanel && 'rounded-t-2xl border-t border-base-content/10',
+          isVoiceDock && 'rounded-2xl border border-base-content/15',
           viewSettings?.isEink ? 'bg-base-100' : 'bg-base-200',
           appService?.hasRoundedWindow && 'rounded-window-top-right rounded-window-bottom-right',
           isNotebookPinned ? 'z-20' : 'z-[45] shadow-2xl',
@@ -259,10 +262,19 @@ const Notebook: React.FC = () => {
         aria-label={_('Notebook')}
         dir={viewSettings?.rtl && languageDir === 'rtl' ? 'rtl' : 'ltr'}
         style={{
-          width: isMobile ? '100%' : notebookWidth,
-          maxWidth: isMobile ? '100%' : `${MAX_NOTEBOOK_WIDTH * 100}%`,
+          width: isVoiceDock ? 'calc(100% - 32px)' : isMobile ? '100%' : notebookWidth,
+          maxWidth: isVoiceDock ? '400px' : isMobile ? '100%' : `${MAX_NOTEBOOK_WIDTH * 100}%`,
           position: isMobile ? 'fixed' : isNotebookPinned ? 'relative' : 'absolute',
-          ...(isCompactAiPanel ? {
+          ...(isVoiceDock ? {
+            height: '164px',
+            minHeight: '164px',
+            maxHeight: '164px',
+            bottom: 'calc(4.5rem + env(safe-area-inset-bottom, 0px))',
+            top: 'auto',
+            right: '16px',
+            left: 'auto',
+            overflow: 'hidden' as const,
+          } : isCompactAiPanel ? {
             height: `${aiPanelPercent}dvh`,
             minHeight: '28dvh',
             maxHeight: '90dvh',
@@ -311,7 +323,7 @@ const Notebook: React.FC = () => {
           onKeyDown={handleDragKeyDown}
         />
         <div className='shrink-0'>
-          {isCompactAiPanel ? (
+          {isVoiceDock ? null : isCompactAiPanel ? (
             <div className='flex h-7 shrink-0 items-center justify-between px-3'>
               <div
                 role='slider'
@@ -350,14 +362,16 @@ const Notebook: React.FC = () => {
               <div className='bg-base-content/50 h-1 w-10 rounded-full' />
             </div>
           ) : null}
-          <NotebookHeader
-            bookKey={sideBarBookKey}
-            activeTab={notebookActiveTab}
-            isPinned={isNotebookPinned}
-            isFullScreenMobile={isMobile && isFullHeightInMobile && !isCompactAiPanel}
-            handleClose={hideNotebook}
-            handleTogglePin={handleTogglePin}
-          />
+          {!isVoiceDock && (
+            <NotebookHeader
+              bookKey={sideBarBookKey}
+              activeTab={notebookActiveTab}
+              isPinned={isNotebookPinned}
+              isFullScreenMobile={isMobile && isFullHeightInMobile && !isCompactAiPanel}
+              handleClose={hideNotebook}
+              handleTogglePin={handleTogglePin}
+            />
+          )}
         </div>
         {notebookActiveTab === 'ai' ? (
           <div className='flex min-h-0 flex-1 flex-col'>
@@ -375,12 +389,14 @@ const Notebook: React.FC = () => {
             onDeleteExcerpt={handleDeleteExcerpt}
           />
         )}
-        <div
-          className='shrink-0'
-          style={{ paddingBottom: `${(safeAreaInsets?.bottom || 0) / 2}px` }}
-        >
-          <NotebookTabNavigation activeTab={notebookActiveTab} onTabChange={handleTabChange} />
-        </div>
+        {!isVoiceDock && (
+          <div
+            className='shrink-0'
+            style={{ paddingBottom: `${(safeAreaInsets?.bottom || 0) / 2}px` }}
+          >
+            <NotebookTabNavigation activeTab={notebookActiveTab} onTabChange={handleTabChange} />
+          </div>
+        )}
       </div>
     </>
   ) : null;
