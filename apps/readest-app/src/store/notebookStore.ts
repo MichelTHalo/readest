@@ -8,6 +8,7 @@ interface NotebookState {
   notebookWidth: string;
   isNotebookVisible: boolean;
   isNotebookPinned: boolean;
+  isVoiceDockActive: boolean;
   notebookActiveTab: NotebookTab;
   notebookNewAnnotation: TextSelection | null;
   // Ids of the highlights eagerly created by the "Annotate" action as the anchor
@@ -25,6 +26,8 @@ interface NotebookState {
   setNotebookVisible: (visible: boolean) => void;
   setNotebookPin: (pinned: boolean) => void;
   setNotebookActiveTab: (tab: NotebookTab) => void;
+  openVoiceDock: () => void;
+  setVoiceDockActive: (open: boolean) => void;
   setNotebookNewAnnotation: (selection: TextSelection | null) => void;
   setNotebookNewHighlightIds: (ids: string[]) => void;
   setNotebookEditAnnotation: (note: BookNote | null) => void;
@@ -36,6 +39,7 @@ export const useNotebookStore = create<NotebookState>((set, get) => ({
   notebookWidth: '',
   isNotebookVisible: false,
   isNotebookPinned: false,
+  isVoiceDockActive: false,
   notebookActiveTab: 'notes',
   notebookNewAnnotation: null,
   notebookNewHighlightIds: [],
@@ -46,9 +50,11 @@ export const useNotebookStore = create<NotebookState>((set, get) => ({
   setNotebookWidth: (width: string) => set({ notebookWidth: width }),
   toggleNotebook: () => set((state) => ({ isNotebookVisible: !state.isNotebookVisible })),
   toggleNotebookPin: () => set((state) => ({ isNotebookPinned: !state.isNotebookPinned })),
-  setNotebookVisible: (visible: boolean) => set({ isNotebookVisible: visible }),
+  setNotebookVisible: (visible: boolean) => set({ isNotebookVisible: visible, ...(!visible ? { isVoiceDockActive: false } : {}) }),
   setNotebookPin: (pinned: boolean) => set({ isNotebookPinned: pinned }),
-  setNotebookActiveTab: (tab: NotebookTab) => set({ notebookActiveTab: tab }),
+  setNotebookActiveTab: (tab: NotebookTab) => set({ notebookActiveTab: tab, ...(tab !== 'ai' ? { isVoiceDockActive: false } : {}) }),
+  openVoiceDock: () => set({ isNotebookVisible: true, isVoiceDockActive: true, notebookActiveTab: 'ai' }),
+  setVoiceDockActive: (open: boolean) => set({ isVoiceDockActive: open }),
   setNotebookNewAnnotation: (selection: TextSelection | null) =>
     set({ notebookNewAnnotation: selection }),
   setNotebookNewHighlightIds: (ids: string[]) => set({ notebookNewHighlightIds: ids }),
