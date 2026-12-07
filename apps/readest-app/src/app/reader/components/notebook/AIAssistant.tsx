@@ -15,6 +15,7 @@ import { useBookDataStore } from '@/store/bookDataStore';
 import { useReaderStore } from '@/store/readerStore';
 import { useBookProgress } from '@/store/readerProgressStore';
 import { useAIChatStore } from '@/store/aiChatStore';
+import { aiStore } from '@/services/ai/storage/aiStore';
 import { aiLogger, createTauriAdapter } from '@/services/ai';
 import {
   LegacyIdbBackend,
@@ -107,7 +108,43 @@ const AIAssistantChat = ({
     messages: storedMessages,
     addMessage,
     isLoadingHistory,
+    loadConversations,
+    setActiveConversation,
+    createConversation,
   } = useAIChatStore();
+
+  // A voice or text turn must always belong to a saved book conversation.
+  // Restore the last session on reopening rather than silently starting from
+  // an empty assistant-ui local runtime each time the notebook remounts.
+  const [historyReady, setHistoryReady] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setHistoryReady(false);
+    void (async () => {
+      await loadConversations(bookHash);
+      const conversations = await aiStore.getConversations(bookHash);
+      if (!active) return;
+
+      // Book-specific state is important when switching between PDFs.
+      const current = useAIChatStore.getState();
+      const lastId = current.currentBookHash === bookHash &&
+        conversations.some((item) => item.id === current.activeConversationId)
+        ? current.activeConversationId
+        : null;
+      if (lastId) {
+        await setActiveConversation(lastId);
+      } else if (conversations[0]) {
+        await setActiveConversation(conversations[0].id);
+      } else {
+        await createConversation(bookHash, 'Discussion');
+      }
+      if (active) setHistoryReady(true);
+    })().catch((error) => {
+      console.error('Cannot restore book discussion', error);
+      if (active) setHistoryReady(false);
+    });
+    return () => { active = false; };
+  }, [bookHash, loadConversations, setActiveConversation, createConversation]);
 
   // use a ref to keep up-to-date options without triggering re-renders of the runtime
   const optionsRef = useRef({
@@ -179,8 +216,13 @@ const AIAssistantChat = ({
     };
   }, [activeConversationId, storedMessages, addMessage]);
 
+  if (!historyReady || !activeConversationId || isLoadingHistory) {
+    return <div className='text-base-content/60 flex h-full items-center justify-center p-4 text-sm'>Loading saved discussion…</div>;
+  }
+
   return (
     <AIAssistantWithRuntime
+      key={activeConversationId}
       adapter={adapter}
       historyAdapter={historyAdapter}
       onResetIndex={onResetIndex}
@@ -254,7 +296,7 @@ const ThreadWrapper = ({
     currentTurnId ? sourceStore.get(currentTurnId) : [],
   );
   const assistantRuntime = useAssistantRuntime();
-  const { setActiveConversation } = useAIChatStore();
+  const { createConversation, currentBookHash } = useAIChatStore();
 
   // Subscribe to the active turn's slot in the source store. Replaces the
   // pre-Reedy 500ms poll over a module-global lastSources (per plan §M1.7).
@@ -270,9 +312,14 @@ const ThreadWrapper = ({
   const handleClear = useCallback(() => {
     sourceStore.clear();
     setSources([]);
-    setActiveConversation(null);
-    assistantRuntime.switchToNewThread();
-  }, [assistantRuntime, setActiveConversation, sourceStore]);
+    if (currentBookHash) {
+      // Explicit 'clear chat' creates a distinct new saved thread; it never
+      // deletes previous discussions or leaves subsequent turns unsaved.
+      void createConversation(currentBookHash, 'New discussion');
+    } else {
+      assistantRuntime.switchToNewThread();
+    }
+  }, [assistantRuntime, createConversation, currentBookHash, sourceStore]);
 
   return (
     <Thread
