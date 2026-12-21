@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useState } from 'react';
-import { Link2, MessageCircle, Settings2, X } from 'lucide-react';
+import { Link2, MessageCircle, Mic, Settings2, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '@/hooks/useTranslation';
 import { clearSecureItem, getSecureItem, setSecureItem } from '@/utils/bridge';
@@ -108,14 +108,18 @@ export default function ChatGPTCompanionMenu({
 
   // The Chrome panel receives the exact saved conversation URL. Never
   // fall back to an external app or start a different conversation.
-  const launchLinkedChat = async () => {
+  const launchLinkedChat = async (compactVoice = false) => {
     const url = link && normalizeChatGPTConversationLink(link);
     if (!url || busy) return;
     setBusy(true);
     setError('');
     try {
       const result = await invoke<{ success: boolean }>('plugin:native-bridge|open_external_url', {
-        payload: { url, chatgptPanel: true },
+        payload: {
+          url,
+          chatgptPanel: true,
+          ...(compactVoice ? { chatgptCompactVoice: true } : {}),
+        },
       });
       if (!result.success) throw new Error('Could not open the link');
       setOpen(false);
@@ -253,8 +257,18 @@ export default function ChatGPTCompanionMenu({
               >
                 <MessageCircle aria-hidden='true' className='size-5' /> {_('Open ChatGPT panel')}
               </button>
+              <button
+                type='button'
+                className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
+                disabled={!link || busy || !loaded}
+                onClick={() => void launchLinkedChat(true)}
+              >
+                <Mic aria-hidden='true' className='size-5' /> {_('Compact voice (experiment)')}
+              </button>
               <p className='text-base-content/70 text-xs'>
-                {_('Use ChatGPT’s own chat and Voice controls in the Chrome panel.')}
+                {_(
+                  'For compact voice, start Voice in ChatGPT, then tap Chrome’s minimize control. Audio while minimized is experimental.',
+                )}
               </p>
               <div className='border-base-300 flex flex-wrap gap-1 border-t pt-1'>
                 <button
@@ -329,6 +343,18 @@ export default function ChatGPTCompanionMenu({
             <MessageCircle aria-hidden='true' className='size-6' />
           )}
         </button>
+        {loaded && link && !open && (
+          <button
+            type='button'
+            className='btn btn-outline btn-circle h-14 w-14 bg-base-100 shadow-lg'
+            aria-label={_('Open compact ChatGPT voice')}
+            title={_('Compact voice (experiment)')}
+            disabled={busy}
+            onClick={() => void launchLinkedChat(true)}
+          >
+            <Mic aria-hidden='true' className='size-6' />
+          </button>
+        )}
       </div>
     </div>
   );

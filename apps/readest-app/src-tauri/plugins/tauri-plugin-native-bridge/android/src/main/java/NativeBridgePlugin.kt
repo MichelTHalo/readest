@@ -141,6 +141,7 @@ class SetScreenBrightnessRequestArgs {
 class OpenExternalUrlArgs {
     var url: String? = null
     var chatgptPanel: Boolean? = null
+    var chatgptCompactVoice: Boolean? = null
 }
 
 @InvokeArg
@@ -1501,7 +1502,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         val args = invoke.parseArgs(OpenExternalUrlArgs::class.java)
         val url = args.url ?: ""
         if (args.chatgptPanel == true) {
-            openChatGPTPanel(url, invoke)
+            openChatGPTPanel(url, args.chatgptCompactVoice == true, invoke)
             return
         }
 
@@ -1517,10 +1518,10 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         }
     }
 
-    // A partial Chrome Custom Tab shares Chrome's browser sign-in, renders
-    // the real ChatGPT website, and lets the reader underneath receive input.
-    // Chrome's supported start-for-result launch is needed for partial tabs.
-    private fun openChatGPTPanel(url: String, invoke: Invoke) {
+    // Chat uses a partial Chrome Custom Tab; the compact voice experiment
+    // uses a regular tab so Chrome can offer its own minimize control.
+    // Both render the same real website and keep the same browser sign-in.
+    private fun openChatGPTPanel(url: String, compactVoice: Boolean, invoke: Invoke) {
         val target = ChatGPTPanelTarget.parse(url)
         if (target == null) {
             invoke.reject("Expected a private ChatGPT conversation URL")
@@ -1528,22 +1529,30 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         }
         activity.runOnUiThread {
             try {
-                val metrics = activity.resources.displayMetrics
-                val customTab = CustomTabsIntent.Builder()
-                    .setInitialActivityHeightPx((metrics.heightPixels * 0.60).roundToInt().coerceAtLeast(1))
-                    .setInitialActivityWidthPx((metrics.widthPixels * 0.45).roundToInt().coerceAtLeast(1))
-                    .setActivitySideSheetBreakpointDp(720)
-                    .setBackgroundInteractionEnabled(true)
+                val builder = CustomTabsIntent.Builder()
                     .setSendToExternalDefaultHandlerEnabled(false)
-                    .setCloseButtonPosition(CustomTabsIntent.CLOSE_BUTTON_POSITION_END)
-                    .setToolbarCornerRadiusDp(16)
-                    .build()
-                // Chrome supports partial tabs on both phones and tablets. Avoid
-                // ACTION_VIEW's default app routing and unsupported browsers.
+                if (!compactVoice) {
+                    val metrics = activity.resources.displayMetrics
+                    builder.setInitialActivityHeightPx((metrics.heightPixels * 0.60).roundToInt().coerceAtLeast(1))
+                        .setInitialActivityWidthPx((metrics.widthPixels * 0.45).roundToInt().coerceAtLeast(1))
+                        .setActivitySideSheetBreakpointDp(720)
+                        .setBackgroundInteractionEnabled(true)
+                        .setCloseButtonPosition(CustomTabsIntent.CLOSE_BUTTON_POSITION_END)
+                        .setToolbarCornerRadiusDp(16)
+                }
+                val customTab = builder.build()
+                // Pin Chrome rather than routing through another app's deep links.
                 customTab.intent.setPackage("com.android.chrome")
-                customTab.intent.data = Uri.parse(target.toString())
-                @Suppress("DEPRECATION")
-                activity.startActivityForResult(customTab.intent, CHATGPT_PANEL_REQUEST_CODE)
+                val uri = Uri.parse(target.toString())
+                if (compactVoice) {
+                    // A normal Custom Tab can be manually minimized by Chrome
+                    // on supported devices. Do not claim to start Voice.
+                    customTab.launchUrl(activity, uri)
+                } else {
+                    customTab.intent.data = uri
+                    @Suppress("DEPRECATION")
+                    activity.startActivityForResult(customTab.intent, CHATGPT_PANEL_REQUEST_CODE)
+                }
                 invoke.resolve(JSObject().apply { put("success", true) })
             } catch (_: Exception) {
                 invoke.reject("ChatGPT panel requires an available Chrome browser")

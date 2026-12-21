@@ -149,3 +149,21 @@ it('removes only the current book link and prevents further launches', async () 
     screen.getByRole<HTMLButtonElement>('button', { name: 'Open ChatGPT panel' }).disabled,
   ).toBe(true);
 });
+
+it('launches compact voice in a distinct minimizable tab for the same linked conversation', async () => {
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  renderBook('first-book');
+  const voice = await screen.findByRole('button', { name: 'Open compact ChatGPT voice' });
+  fireEvent.click(voice);
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1));
+  expect(mocks.invoke.mock.calls[0]).toEqual([
+    'plugin:native-bridge|open_external_url',
+    { payload: { url: firstChat, chatgptPanel: true, chatgptCompactVoice: true } },
+  ]);
+  fireEvent.click(screen.getByRole('button', { name: 'Open linked ChatGPT panel' }));
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
+  expect(mocks.invoke.mock.calls[1]).toEqual([
+    'plugin:native-bridge|open_external_url',
+    { payload: { url: firstChat, chatgptPanel: true } },
+  ]);
+});
