@@ -1010,7 +1010,10 @@ pub fn run() {
                             tauri::async_runtime::spawn(async move {
                                 match handle
                                     .native_bridge()
-                                    .open_external_url(OpenExternalUrlRequest { url: url_str })
+                                    .open_external_url(OpenExternalUrlRequest {
+                                        url: url_str,
+                                        chatgpt_panel: None,
+                                    })
                                 {
                                     Ok(result) => println!("Result: {:?}", result),
                                     Err(e) => eprintln!("Error: {:?}", e),
