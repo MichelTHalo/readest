@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useState } from 'react';
-import { Link2, MessageCircle, Mic, Settings2, X } from 'lucide-react';
+import { Link2, MessageCircle, Settings2, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '@/hooks/useTranslation';
 import { clearSecureItem, getSecureItem, setSecureItem } from '@/utils/bridge';
@@ -18,9 +18,8 @@ type Props = {
 };
 
 /**
- * One private ChatGPT conversation per book. This only hands its HTTPS link
- * to Android; it cannot inspect or control the official ChatGPT app. Voice
- * must be activated in the linked conversation itself.
+ * One private ChatGPT conversation per book, opened in a browser-managed
+ * partial Custom Tab. Its native web controls handle text and voice.
  */
 export default function ChatGPTCompanionMenu({
   bookHash,
@@ -107,9 +106,8 @@ export default function ChatGPTCompanionMenu({
     }
   };
 
-  // Both actions target the same private conversation. Android chooses the
-  // registered app handler (or the browser). Never fall back to a generic
-  // ChatGPT app launch or silently initiate a new chat.
+  // The Chrome panel receives the exact saved conversation URL. Never
+  // fall back to an external app or start a different conversation.
   const launchLinkedChat = async () => {
     const url = link && normalizeChatGPTConversationLink(link);
     if (!url || busy) return;
@@ -117,17 +115,14 @@ export default function ChatGPTCompanionMenu({
     setError('');
     try {
       const result = await invoke<{ success: boolean }>('plugin:native-bridge|open_external_url', {
-        payload: { url },
+        payload: { url, chatgptPanel: true },
       });
       if (!result.success) throw new Error('Could not open the link');
       setOpen(false);
       setEditing(false);
     } catch {
-      setError(
-        _(
-          'Could not open the linked conversation. Check that ChatGPT or your browser is available.',
-        ),
-      );
+      setOpen(true);
+      setError(_('Could not open the ChatGPT panel. Install or update Chrome and try again.'));
     } finally {
       setBusy(false);
     }
@@ -252,24 +247,14 @@ export default function ChatGPTCompanionMenu({
               )}
               <button
                 type='button'
-                className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
+                className='btn btn-contrast min-h-11 w-full justify-start'
                 disabled={!link || busy || !loaded}
                 onClick={() => void launchLinkedChat()}
               >
-                <MessageCircle aria-hidden='true' className='size-5' /> {_('Chat')}
-              </button>
-              <button
-                type='button'
-                className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
-                disabled={!link || busy || !loaded}
-                onClick={() => void launchLinkedChat()}
-              >
-                <Mic aria-hidden='true' className='size-5' /> {_('Voice chat')}
+                <MessageCircle aria-hidden='true' className='size-5' /> {_('Open ChatGPT panel')}
               </button>
               <p className='text-base-content/70 text-xs'>
-                {_(
-                  'Voice chat opens the linked conversation. Tap Voice in ChatGPT, then return to your book for background conversation.',
-                )}
+                {_('Use ChatGPT’s own chat and Voice controls in the Chrome panel.')}
               </p>
               <div className='border-base-300 flex flex-wrap gap-1 border-t pt-1'>
                 <button
@@ -304,24 +289,47 @@ export default function ChatGPTCompanionMenu({
           )}
         </section>
       )}
-      <button
-        type='button'
-        onClick={() => {
-          setOpen(!open);
-          setEditing(false);
-        }}
-        aria-label={_('ChatGPT companion')}
-        aria-expanded={open}
-        disabled={busy}
-        aria-controls={open ? menuId : undefined}
-        className='btn btn-contrast btn-circle h-14 w-14 shadow-lg'
-      >
-        {open ? (
-          <X aria-hidden='true' className='size-6' />
-        ) : (
-          <MessageCircle aria-hidden='true' className='size-6' />
+      <div className='flex items-center gap-2'>
+        {loaded && link && !open && (
+          <button
+            type='button'
+            className='btn btn-outline btn-circle h-11 w-11 bg-base-100 shadow-lg'
+            aria-label={_('ChatGPT companion settings')}
+            aria-expanded={false}
+            disabled={busy}
+            onClick={() => {
+              setOpen(true);
+              setEditing(false);
+            }}
+          >
+            <Settings2 aria-hidden='true' className='size-5' />
+          </button>
         )}
-      </button>
+        <button
+          type='button'
+          onClick={() => {
+            if (loaded && link && !open) {
+              void launchLinkedChat();
+            } else {
+              setOpen(!open);
+              setEditing(false);
+            }
+          }}
+          aria-label={
+            loaded && link && !open ? _('Open linked ChatGPT panel') : _('ChatGPT companion')
+          }
+          aria-expanded={open}
+          disabled={busy}
+          aria-controls={open ? menuId : undefined}
+          className='btn btn-contrast btn-circle h-14 w-14 shadow-lg'
+        >
+          {open ? (
+            <X aria-hidden='true' className='size-6' />
+          ) : (
+            <MessageCircle aria-hidden='true' className='size-6' />
+          )}
+        </button>
+      </div>
     </div>
   );
 }

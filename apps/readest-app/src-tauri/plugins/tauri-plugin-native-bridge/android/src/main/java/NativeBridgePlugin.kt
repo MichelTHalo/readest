@@ -140,6 +140,7 @@ class SetScreenBrightnessRequestArgs {
 @InvokeArg
 class OpenExternalUrlArgs {
     var url: String? = null
+    var chatgptPanel: Boolean? = null
 }
 
 @InvokeArg
@@ -432,6 +433,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         private const val REQUEST_MANAGE_STORAGE = 1001
         private const val FOLDER_PICKER_REQUEST_CODE = 1002
         private const val FILE_PICKER_REQUEST_CODE = 1003
+        private const val CHATGPT_PANEL_REQUEST_CODE = 1004
         var pendingInvoke: Invoke? = null
         private var pendingAuthCallbackTarget: OAuthCallbackTarget? = null
         var pendingFolderPickerInvoke: Invoke? = null
@@ -1498,6 +1500,10 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     fun open_external_url(invoke: Invoke) {
         val args = invoke.parseArgs(OpenExternalUrlArgs::class.java)
         val url = args.url ?: ""
+        if (args.chatgptPanel == true) {
+            openChatGPTPanel(url, invoke)
+            return
+        }
 
         try {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
@@ -1508,6 +1514,40 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
             invoke.resolve(ret)
         } catch (e: Exception) {
             invoke.reject("Failed to open URL: ${e.message}")
+        }
+    }
+
+    // A partial Chrome Custom Tab shares Chrome's browser sign-in, renders
+    // the real ChatGPT website, and lets the reader underneath receive input.
+    // Chrome's supported start-for-result launch is needed for partial tabs.
+    private fun openChatGPTPanel(url: String, invoke: Invoke) {
+        val target = ChatGPTPanelTarget.parse(url)
+        if (target == null) {
+            invoke.reject("Expected a private ChatGPT conversation URL")
+            return
+        }
+        activity.runOnUiThread {
+            try {
+                val metrics = activity.resources.displayMetrics
+                val customTab = CustomTabsIntent.Builder()
+                    .setInitialActivityHeightPx((metrics.heightPixels * 0.60).roundToInt().coerceAtLeast(1))
+                    .setInitialActivityWidthPx((metrics.widthPixels * 0.45).roundToInt().coerceAtLeast(1))
+                    .setActivitySideSheetBreakpointDp(720)
+                    .setBackgroundInteractionEnabled(true)
+                    .setSendToExternalDefaultHandlerEnabled(false)
+                    .setCloseButtonPosition(CustomTabsIntent.CLOSE_BUTTON_POSITION_END)
+                    .setToolbarCornerRadiusDp(16)
+                    .build()
+                // Chrome supports partial tabs on both phones and tablets. Avoid
+                // ACTION_VIEW's default app routing and unsupported browsers.
+                customTab.intent.setPackage("com.android.chrome")
+                customTab.intent.data = Uri.parse(target.toString())
+                @Suppress("DEPRECATION")
+                activity.startActivityForResult(customTab.intent, CHATGPT_PANEL_REQUEST_CODE)
+                invoke.resolve(JSObject().apply { put("success", true) })
+            } catch (_: Exception) {
+                invoke.reject("ChatGPT panel requires an available Chrome browser")
+            }
         }
     }
 

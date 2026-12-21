@@ -2,20 +2,23 @@
 
 Install Readest ChatGPT Beta (`com.michelthalo.readestcompanion.chatgpt`) alongside all earlier test packages (`com.michelthalo.readestcompanion`, `com.michelthalo.readestcompanion.beta`, and `com.michelthalo.readestcompanion.preview`). Keep the older apps installed. Beta has its own private app data and starts with a fresh library. Import a test book into Beta; do not point Beta at the older app's custom data folder. The CI debug signing key is cached, and GitHub may evict it; do not uninstall an existing app to work around a future signing mismatch.
 
-Open a book, select the floating ChatGPT companion button, then link an existing private ChatGPT conversation. In ChatGPT on the web, open the book's existing project chat and copy its address (not the Share link). Both a private `chatgpt.com/c/<conversation-id>` link and a project conversation URL are supported. A project overview, generic ChatGPT page, shared snapshot, or external host is refused.
+## Open a book's linked chat
 
-The link is stored on the device in Android-backed secure storage under the book's file hash. It can be edited or removed without changing another book's link. No book contents, account credentials, or links are sent to a new service.
+Open a book, then use the floating ChatGPT companion button to link an existing private conversation. Open the conversation in ChatGPT on the web and copy its address, not a shared snapshot or a project overview. Both private conversation URLs and project conversation URLs are accepted. The native panel also validates the origin and conversation path.
 
-- **Chat:** asks Android to open the exact linked URL.
-- **Voice chat:** asks Android to open that same URL. In the official ChatGPT app, tap Voice in that conversation; enable background conversations there and return to your reader. Screen sharing is an optional user-controlled action within ChatGPT.
-- **Readest AI / Readest voice:** retain access to the existing separate AI notebook and native voice workflow.
+After linking, tap the floating chat button once to open the saved conversation in Chrome's Partial Custom Tab. The smaller settings button lets you change or remove the link and access Readest AI. The existing Readest AI and Readest voice options remain separate.
 
-This does not use a paid voice API. ChatGPT's own plan, app availability and limits apply. The Android URL handler may open a browser instead of the ChatGPT app. There is no supported interface here to check which conversation the official app actually rendered, activate Voice in an existing conversation, programmatically enable screen sharing, or inject book contents into the linked chat. The app never silently substitutes a generic ChatGPT conversation.
+The panel requests a resizable bottom sheet on narrow screens, a side sheet on screens wider than 720dp, and interaction with the reader behind the panel. Chrome controls the actual size, layout and background interaction. Update Chrome if these features are unavailable. Other browsers are not used by this preview; it may require signing into ChatGPT in Chrome once on each device. The Chrome browser manages its own login, permissions and session. Readest does not access browser cookies, credentials, chat contents or microphone audio for this panel.
+
+Use the live website's message box and Voice control; no separate launch action pretends to start voice. Chat and voice use the existing ChatGPT conversation and plan limits. No separately billed API is called by this panel. Audio continuation while turning pages or closing the panel needs device validation; web Voice does not offer the native app's screen-sharing feature.
+
+The per-book link is stored locally and is device-bound. Link the same conversation once on each device; ChatGPT's own account keeps the conversation history available across devices. Readest does not sync these private URLs in this preview.
 
 ## Device validation
 
-1. Link two different books to separate existing private project conversations.
-2. Verify both Chat and Voice chat open the expected discussion using the installed ChatGPT app. If the browser takes the link, inspect Android's ChatGPT supported-link settings.
-3. Start Voice in the target conversation, enable background conversations, and return to Readest to turn pages and continue discussing the book.
-4. Relaunch Readest, reopen each book, and verify its link remains correct.
-5. Edit and remove a link, and verify that generic, malformed, and shared URLs are rejected and no unrelated chat opens.
+1. Update the existing ChatGPT Beta without uninstalling or changing its package ID.
+2. Open a previously linked book and confirm that a single tap opens the exact web conversation in a resizable Chrome panel, not an external native ChatGPT project page.
+3. Test typing and live Voice with Chrome's mic permission. Turn book pages while the panel is visible. Test expanding, resizing, dismissal, and reopening.
+4. On a tablet, test portrait and landscape, including the requested side sheet on wide screens.
+5. Link a second book to a different private conversation, swap between books, and verify correct chat history and editing.
+6. Test missing/disabled Chrome, signed-out Chrome, invalid links and permission denial; no generic chat or external app should open silently.

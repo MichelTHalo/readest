@@ -353,6 +353,9 @@ pub struct CompanionMicPermissionResponse {
 #[serde(rename_all = "camelCase")]
 pub struct OpenExternalUrlRequest {
     pub url: String,
+    /// Android-only partial browser panel for a linked ChatGPT conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chatgpt_panel: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
