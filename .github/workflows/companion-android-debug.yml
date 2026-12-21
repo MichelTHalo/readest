@@ -98,11 +98,11 @@ jobs:
           mkdir -p ../../build-artifacts
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*-debug.apk' | head -n 1)
           test -n "$APK" && test -f "$APK"
-          cp "$APK" ../../build-artifacts/Readest-Companion-Preview-${{ github.run_number }}-arm64-debug.apk
+          cp "$APK" ../../build-artifacts/Readest-Companion-Beta-${{ github.run_number }}-arm64-debug.apk
 
       - name: Verify APK package identity and signing
         run: |
-          APK="build-artifacts/Readest-Companion-Preview-${{ github.run_number }}-arm64-debug.apk"
+          APK="build-artifacts/Readest-Companion-Beta-${{ github.run_number }}-arm64-debug.apk"
           test -s "$APK"
           BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           test -x "$BUILD_TOOLS_DIR/aapt"
@@ -114,10 +114,13 @@ jobs:
           echo "Expected signing certificate: $EXPECTED"
           echo "APK signing certificate:      $ACTUAL"
           test -n "$EXPECTED" && test "$EXPECTED" = "$ACTUAL"
-          "$BUILD_TOOLS_DIR/aapt" dump badging "$APK" | head -n 2 | tee /tmp/companion-identity.txt
-          grep -q "name='com.michelthalo.readestcompanion.preview'" /tmp/companion-identity.txt
+          "$BUILD_TOOLS_DIR/aapt" dump badging "$APK" > /tmp/companion-identity.txt
+          grep -Fq "name='com.michelthalo.readestcompanion.beta'" /tmp/companion-identity.txt
+          grep -Fxq "application-label:'Readest Companion Beta'" /tmp/companion-identity.txt
+          grep -Fq "versionCode='${{ github.run_number }}'" /tmp/companion-identity.txt
+          head -n 2 /tmp/companion-identity.txt
           {
-            echo "## Readest Companion Preview APK"
+            echo "## Readest Companion Beta APK"
             echo 'Single APK, Android arm64, debug signing'
             echo '### Android app identity'
             cat /tmp/companion-identity.txt
@@ -128,7 +131,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: readest-companion-preview-android-arm64-debug
-          path: build-artifacts/Readest-Companion-Preview-${{ github.run_number }}-arm64-debug.apk
+          name: readest-companion-beta-android-arm64-debug
+          path: build-artifacts/Readest-Companion-Beta-${{ github.run_number }}-arm64-debug.apk
           if-no-files-found: error
           retention-days: 7

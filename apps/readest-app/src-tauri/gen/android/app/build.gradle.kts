@@ -52,7 +52,7 @@ android {
                         ?.substringAfter("=")?.trim()?.trim('"', '\'')?.takeIf { it.isNotEmpty() }
                 }
             ?: ""
-        applicationId = "com.michelthalo.readestcompanion.preview"
+        applicationId = "com.michelthalo.readestcompanion.beta"
         minSdk = 26
         targetSdk = 36
         versionCode = System.getenv("COMPANION_BUILD_NUMBER")?.toIntOrNull() ?: tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
