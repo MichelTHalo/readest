@@ -1,6 +1,6 @@
 # Linked ChatGPT companion (Android beta)
 
-Install Readest Companion Beta (`com.michelthalo.readestcompanion.beta`) alongside the older Preview (`com.michelthalo.readestcompanion.preview`). Keep the older app installed. Beta has its own private app data and starts with a fresh library. Import a test book into Beta; do not point Beta at the older app's custom data folder. The CI debug signing key is cached, and GitHub may evict it; do not uninstall an existing app to work around a future signing mismatch.
+Install Readest ChatGPT Beta (`com.michelthalo.readestcompanion.chatgpt`) alongside all earlier test packages (`com.michelthalo.readestcompanion`, `com.michelthalo.readestcompanion.beta`, and `com.michelthalo.readestcompanion.preview`). Keep the older apps installed. Beta has its own private app data and starts with a fresh library. Import a test book into Beta; do not point Beta at the older app's custom data folder. The CI debug signing key is cached, and GitHub may evict it; do not uninstall an existing app to work around a future signing mismatch.
 
 Open a book, select the floating ChatGPT companion button, then link an existing private ChatGPT conversation. In ChatGPT on the web, open the book's existing project chat and copy its address (not the Share link). Both a private `chatgpt.com/c/<conversation-id>` link and a project conversation URL are supported. A project overview, generic ChatGPT page, shared snapshot, or external host is refused.
 
