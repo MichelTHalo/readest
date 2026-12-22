@@ -149,6 +149,13 @@ class CompanionVoiceStartArgs {
 }
 
 @InvokeArg
+class CompanionLiveAudioArgs {
+    var action: String = ""
+    var sessionId: String = ""
+    var data: String? = null
+}
+
+@InvokeArg
 class ShowLookupPopoverArgs {
     var word: String? = null
 }
@@ -326,6 +333,27 @@ interface KeyDownInterceptor {
 class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     private var nativePaper: NativePaperTurn? = null
     private var companionVoiceRecognizer: CompanionVoiceRecognizer? = null
+    private var liveAudio: CompanionLiveAudio? = null
+    private var liveAudioSession: String? = null
+
+    private fun stopLiveAudio(notify: Boolean = false) {
+        val session = liveAudioSession
+        liveAudioSession = null
+        liveAudio?.close()
+        liveAudio = null
+        if (notify && session != null) emitLiveAudio(session, "stopped", null)
+    }
+
+    private fun emitLiveAudio(session: String, type: String, data: String?) {
+        activity.runOnUiThread {
+            if (type == "pcm" && liveAudioSession != session) return@runOnUiThread
+            triggerEvent("companion-live-audio", JSObject().apply {
+                put("sessionId", session)
+                put("type", type)
+                if (data != null) put("data", data)
+            })
+        }
+    }
 
     private fun emitCompanionVoice(type: String, text: String?) {
         val result = JSObject().apply {
@@ -406,6 +434,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     }
 
     override fun onDestroy() {
+        stopLiveAudio()
         companionVoiceRecognizer?.close()
         companionVoiceRecognizer = null
         nativePaper?.dispose(); nativePaper = null
@@ -490,7 +519,9 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         override fun onActivityCreated(a: Activity, b: Bundle?) {}
         override fun onActivityStarted(a: Activity) {}
         override fun onActivityPaused(a: Activity) {}
-        override fun onActivityStopped(a: Activity) {}
+        override fun onActivityStopped(a: Activity) {
+            if (a === activity) stopLiveAudio(notify = true)
+        }
         override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
         override fun onActivityDestroyed(a: Activity) {}
     }
@@ -1493,6 +1524,60 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
             companionVoiceRecognizer?.close()
             emitCompanionVoice("stopped", null)
             invoke.resolve(JSObject().apply { put("success", true) })
+        }
+    }
+
+    @Command
+    fun companion_live_audio(invoke: Invoke) {
+        val args = invoke.parseArgs(CompanionLiveAudioArgs::class.java)
+        val session = args.sessionId
+        if (session.isBlank() || session.length > 100) {
+            invoke.reject("Invalid audio session")
+            return
+        }
+        activity.runOnUiThread {
+            try {
+                val success = when (args.action) {
+                    "start" -> {
+                        if (getPermissionState("companionMicrophone") != PermissionState.GRANTED) {
+                            invoke.reject("Microphone permission is required")
+                            return@runOnUiThread
+                        }
+                        stopLiveAudio()
+                        companionVoiceRecognizer?.close()
+                        liveAudioSession = session
+                        liveAudio = CompanionLiveAudio(
+                            onPcm = { data -> emitLiveAudio(session, "pcm", data) },
+                            onError = {
+                                activity.runOnUiThread {
+                                    if (liveAudioSession == session) {
+                                        stopLiveAudio()
+                                        emitLiveAudio(session, "error", null)
+                                    }
+                                }
+                            }
+                        )
+                        true
+                    }
+                    "stop" -> {
+                        if (liveAudioSession == session) stopLiveAudio()
+                        true
+                    }
+                    "play" -> {
+                        if (liveAudioSession != session) false
+                        else liveAudio?.enqueue(args.data ?: "") == true
+                    }
+                    "flush" -> {
+                        if (liveAudioSession == session) liveAudio?.flush()
+                        true
+                    }
+                    else -> false
+                }
+                invoke.resolve(JSObject().apply { put("success", success) })
+            } catch (_: Exception) {
+                if (liveAudioSession == session) stopLiveAudio()
+                invoke.reject("Live audio could not be started or played")
+            }
         }
     }
 

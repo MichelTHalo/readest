@@ -31,6 +31,7 @@ permissions = [
   "allow-companion-request-microphone-permission",
   "allow-companion-start-listening",
   "allow-companion-stop-listening",
+  "allow-companion-live-audio",
   "allow-show-lookup-popover",
   "allow-get-lookup-apps",
   "allow-set-lookup-app",

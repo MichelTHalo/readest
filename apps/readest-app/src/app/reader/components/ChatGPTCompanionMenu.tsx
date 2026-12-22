@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
-import { Link2, Settings2, Sparkles, X } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import { Link2, MessageCircle, Mic, Settings2, Sparkles, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '@/hooks/useTranslation';
 import { clearSecureItem, getSecureItem, setSecureItem } from '@/utils/bridge';
@@ -9,21 +9,24 @@ import {
   bookChatGPTLinkKey,
   normalizeChatGPTConversationLink,
 } from '@/services/companion/chatgptLink';
+import type { ReadingContext } from '@/services/companion/geminiLive';
+import GeminiCompanionPanel, { type GeminiMode } from './GeminiCompanionPanel';
 
 type Props = {
   bookHash: string;
   bookTitle: string;
+  getReadingContext?: () => ReadingContext;
   onOpenReadestAI: () => void;
   onOpenReadestVoice?: () => void;
 };
 
 /**
- * One private ChatGPT conversation per book, opened in a browser-managed
- * partial Custom Tab. Its native web controls handle text and voice.
+ * Single per-book companion chooser: integrated Gemini or the linked private ChatGPT panel.
  */
 export default function ChatGPTCompanionMenu({
   bookHash,
   bookTitle,
+  getReadingContext,
   onOpenReadestAI,
   onOpenReadestVoice,
 }: Props) {
@@ -38,29 +41,7 @@ export default function ChatGPTCompanionMenu({
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pressOrigin = useRef<{ x: number; y: number } | null>(null);
-  const held = useRef(false);
-
-  const cancelPress = () => {
-    if (pressTimer.current !== null) clearTimeout(pressTimer.current);
-    pressTimer.current = null;
-    pressOrigin.current = null;
-  };
-
-  useEffect(
-    () => () => {
-      if (pressTimer.current !== null) clearTimeout(pressTimer.current);
-    },
-    [],
-  );
-
-  const openSettings = () => {
-    cancelPress();
-    held.current = true;
-    setOpen(true);
-    setEditing(false);
-  };
+  const [geminiMode, setGeminiMode] = useState<GeminiMode | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -151,6 +132,22 @@ export default function ChatGPTCompanionMenu({
     }
   };
 
+  if (geminiMode) {
+    return (
+      <GeminiCompanionPanel
+        key={geminiMode}
+        bookHash={bookHash}
+        bookTitle={bookTitle}
+        mode={geminiMode}
+        getContext={getReadingContext ?? (() => ({ title: bookTitle }))}
+        onClose={() => {
+          setGeminiMode(null);
+          setOpen(false);
+        }}
+      />
+    );
+  }
+
   return (
     <div
       className='fixed end-5 z-[35] flex flex-col items-end gap-2'
@@ -159,12 +156,12 @@ export default function ChatGPTCompanionMenu({
       {open && (
         <section
           id={menuId}
-          aria-label={_('ChatGPT companion')}
+          aria-label={_('AI companion')}
           className='eink-bordered bg-base-100 border-base-300 w-[min(20rem,calc(100vw-2.5rem))] max-h-[65dvh] overflow-y-auto rounded-2xl border p-3 shadow-xl'
         >
           <div className='flex items-center gap-2'>
             <div className='min-w-0 flex-1'>
-              <h2 className='font-semibold'>{_('ChatGPT companion')}</h2>
+              <h2 className='font-semibold'>{_('AI companion')}</h2>
               <p className='text-base-content/70 truncate text-xs' title={bookTitle}>
                 {bookTitle}
               </p>
@@ -239,7 +236,28 @@ export default function ChatGPTCompanionMenu({
             </div>
           ) : (
             <div className='mt-2 space-y-2'>
-              <div className='flex items-center justify-between gap-2'>
+              <button
+                type='button'
+                className='btn btn-contrast min-h-11 w-full justify-start'
+                onClick={() => setGeminiMode('voice')}
+              >
+                <Mic aria-hidden='true' className='size-5' /> {_('Gemini Live voice')}
+              </button>
+              <button
+                type='button'
+                className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
+                onClick={() => setGeminiMode('text')}
+              >
+                <MessageCircle aria-hidden='true' className='size-5' /> {_('Gemini text chat')}
+              </button>
+              <button
+                type='button'
+                className='btn btn-ghost min-h-11 w-full justify-start'
+                onClick={() => setGeminiMode('settings')}
+              >
+                <Settings2 aria-hidden='true' className='size-4' /> {_('Gemini settings')}
+              </button>
+              <div className='border-base-300 flex items-center justify-between gap-2 border-t pt-2'>
                 <p className='text-base-content/70 text-xs'>
                   {loaded
                     ? link
@@ -270,7 +288,7 @@ export default function ChatGPTCompanionMenu({
               )}
               <button
                 type='button'
-                className='btn btn-contrast min-h-11 w-full justify-start'
+                className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
                 disabled={!link || busy || !loaded}
                 onClick={() => void launchLinkedChat()}
               >
@@ -311,52 +329,11 @@ export default function ChatGPTCompanionMenu({
       )}
       <button
         type='button'
-        onPointerDown={(event) => {
-          cancelPress();
-          held.current = false;
-          if (event.button !== 0 || !loaded || !link || open || busy) return;
-          pressOrigin.current = { x: event.clientX, y: event.clientY };
-          pressTimer.current = setTimeout(openSettings, 500);
+        onClick={() => {
+          setOpen(!open);
+          setEditing(false);
         }}
-        onPointerMove={(event) => {
-          const origin = pressOrigin.current;
-          if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 12) {
-            cancelPress();
-          }
-        }}
-        onPointerUp={cancelPress}
-        onPointerCancel={cancelPress}
-        onPointerLeave={cancelPress}
-        onContextMenu={(event) => {
-          if (!loaded || !link || busy) return;
-          event.preventDefault();
-          if (!open) openSettings();
-        }}
-        onKeyDown={(event) => {
-          if (!loaded || !link || open || busy) return;
-          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-            event.preventDefault();
-            openSettings();
-          }
-        }}
-        onClick={(event) => {
-          if (held.current && event.detail > 0) {
-            held.current = false;
-            return;
-          }
-          held.current = false;
-          if (loaded && link && !open) {
-            void launchLinkedChat();
-          } else {
-            setOpen(!open);
-            setEditing(false);
-          }
-        }}
-        aria-label={
-          loaded && link && !open ? _('Open linked ChatGPT panel') : _('ChatGPT companion')
-        }
-        title={loaded && link && !open ? _('Tap to open ChatGPT. Hold for settings.') : undefined}
-        aria-keyshortcuts={loaded && link && !open ? 'Shift+F10' : undefined}
+        aria-label={_('AI companion')}
         aria-expanded={open}
         disabled={busy}
         aria-controls={open ? menuId : undefined}

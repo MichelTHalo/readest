@@ -85,6 +85,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::companion_request_microphone_permission,
             commands::companion_start_listening,
             commands::companion_stop_listening,
+            commands::companion_live_audio,
             commands::show_lookup_popover,
             commands::get_lookup_apps,
             commands::set_lookup_app,

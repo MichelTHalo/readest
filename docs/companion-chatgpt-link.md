@@ -6,7 +6,7 @@ Install Readest ChatGPT Beta (`com.michelthalo.readestcompanion.chatgpt`) alongs
 
 Open a book, then use the floating ChatGPT companion button to link an existing private conversation. Open the conversation in ChatGPT on the web and copy its address, not a shared snapshot or a project overview. Both private conversation URLs and project conversation URLs are accepted. The native panel also validates the origin and conversation path.
 
-After linking, tap the single floating sparkle (AI) button once to open the saved conversation in Chrome's Partial Custom Tab. Press and hold the same button (or right-click / Shift+F10) to change or remove the link and access Readest AI. The separate full-screen voice shortcut and floating settings button have been removed.
+Tap the single floating sparkle (AI) button and select Open ChatGPT panel to open the saved conversation in Chrome's Partial Custom Tab. Change or remove the link in the same chooser. The chooser also offers integrated Gemini Live voice and text chat, with its own separate history. See [Gemini Live companion](companion-gemini-live.md).
 
 The panel requests a resizable bottom sheet on narrow screens, a side sheet on screens wider than 720dp, and interaction with the reader behind the panel. Chrome controls the actual size, layout and background interaction. Update Chrome if these features are unavailable. On a reported Android device the reader was visible but did not receive touch events, despite the background-interaction request. This is not confirmed fixed; test with the reader and panel on the target device. Other browsers are not used by this preview; it may require signing into ChatGPT in Chrome once on each device. The Chrome browser manages its own login, permissions and session. Readest does not access browser cookies, credentials, chat contents or microphone audio for this panel.
 
@@ -17,8 +17,8 @@ The per-book link is stored locally and is device-bound. Link the same conversat
 ## Device validation
 
 1. Update the existing ChatGPT Beta without uninstalling or changing its package ID.
-2. Open a previously linked book and confirm that a single tap opens the exact web conversation in a resizable Chrome panel, not an external native ChatGPT project page.
+2. Open a previously linked book and confirm that Open ChatGPT panel in the AI chooser opens the exact web conversation in a resizable Chrome panel, not an external native ChatGPT project page.
 3. Test typing and live Voice with Chrome's mic permission. Turn book pages while the panel is visible. Test expanding, resizing, dismissal, and reopening.
 4. On a tablet, test portrait and landscape, including the requested side sheet on wide screens.
-5. Long-press the sparkle button to edit its link, link a second book to a different private conversation, swap between books, and verify correct chat history and editing.
+5. Use Edit link in the AI chooser, link a second book to a different private conversation, swap between books, and verify correct chat history and editing.
 6. Test missing/disabled Chrome, signed-out Chrome, invalid links and permission denial; no generic chat or external app should open silently.

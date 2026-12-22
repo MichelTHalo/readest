@@ -258,6 +258,14 @@ pub(crate) async fn companion_stop_listening<R: Runtime>(
     app.native_bridge().companion_stop_listening()
 }
 
+#[command]
+pub(crate) async fn companion_live_audio<R: Runtime>(
+    app: AppHandle<R>,
+    payload: CompanionLiveAudioRequest,
+) -> Result<CompanionVoiceResponse> {
+    app.native_bridge().companion_live_audio(payload)
+}
+
 /// See [`ShowLookupPopoverRequest`] in `models.rs` for platform-by-
 /// platform behavior. The mobile bridge dispatches into the iOS /
 /// Android plugin; desktop returns `UnsupportedPlatformError` and the

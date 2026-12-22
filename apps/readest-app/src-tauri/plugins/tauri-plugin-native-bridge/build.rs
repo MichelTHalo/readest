@@ -29,6 +29,7 @@ const COMMANDS: &[&str] = &[
     "companion_request_microphone_permission",
     "companion_start_listening",
     "companion_stop_listening",
+    "companion_live_audio",
     "show_lookup_popover",
     "get_lookup_apps",
     "set_lookup_app",

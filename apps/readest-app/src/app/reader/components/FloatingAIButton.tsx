@@ -6,6 +6,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useNotebookStore } from '@/store/notebookStore';
 import { useSidebarStore } from '@/store/sidebarStore';
 import { useBookData } from '@/store/bookDataStore';
+import { getBookProgress } from '@/store/readerProgressStore';
 import ChatGPTCompanionMenu from './ChatGPTCompanionMenu';
 
 /**
@@ -15,7 +16,8 @@ import ChatGPTCompanionMenu from './ChatGPTCompanionMenu';
 export default function FloatingAIButton() {
   const activeBookKey = useSidebarStore((state) => state.sideBarBookKey);
   const { appService } = useEnv();
-  const book = useBookData(activeBookKey)?.book;
+  const bookData = useBookData(activeBookKey);
+  const book = bookData?.book;
   const { settings } = useSettingsStore();
   const openVoiceDock = useNotebookStore((state) => state.openVoiceDock);
   const canVoice =
@@ -41,6 +43,22 @@ export default function FloatingAIButton() {
         key={book.hash}
         bookHash={book.hash}
         bookTitle={book.title}
+        getReadingContext={() => {
+          const progress = getBookProgress(activeBookKey);
+          const excerpt = progress?.range?.toString().trim().slice(0, 4000);
+          const total = bookData?.isFixedLayout
+            ? progress?.section.total
+            : progress?.pageinfo.total;
+          return {
+            title: book.title,
+            author: book.author,
+            page:
+              progress?.pageItem?.label ||
+              (progress?.pageinfo ? `${progress.page} / ${total}` : undefined),
+            section: progress?.sectionLabel,
+            excerpt: excerpt || undefined,
+          };
+        }}
         onOpenReadestAI={openAssistant}
         onOpenReadestVoice={canVoice ? openVoiceDock : undefined}
       />

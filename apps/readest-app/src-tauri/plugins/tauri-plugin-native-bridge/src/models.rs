@@ -349,6 +349,16 @@ pub struct CompanionMicPermissionResponse {
     pub granted: bool,
 }
 
+/// Session-scoped foreground PCM microphone and playback control.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionLiveAudioRequest {
+    pub action: String,
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenExternalUrlRequest {

@@ -322,6 +322,15 @@ impl<R: Runtime> NativeBridge<R> {
         self.0.run_mobile_plugin("companion_stop_listening", ())
             .map_err(Into::into)
     }
+
+    pub fn companion_live_audio(
+        &self,
+        payload: CompanionLiveAudioRequest,
+    ) -> crate::Result<CompanionVoiceResponse> {
+        self.0
+            .run_mobile_plugin("companion_live_audio", payload)
+            .map_err(Into::into)
+    }
 }
 
 impl<R: Runtime> NativeBridge<R> {
