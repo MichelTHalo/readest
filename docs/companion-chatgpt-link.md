@@ -22,3 +22,24 @@ The per-book link is stored locally and is device-bound. Link the same conversat
 4. On a tablet, test portrait and landscape, including the requested side sheet on wide screens.
 5. Use Edit link in the AI chooser, link a second book to a different private conversation, swap between books, and verify correct chat history and editing.
 6. Test missing/disabled Chrome, signed-out Chrome, invalid links and permission denial; no generic chat or external app should open silently.
+
+## Experimental embedded ChatGPT
+
+The same chooser now has **Embedded ChatGPT (experimental)**. It opens the exact saved book conversation in a separate native Android WebView over the reader, without Chrome's partial-tab size restriction. The default remains the existing Chrome panel.
+
+- Sign into the real ChatGPT website if prompted. This uses a persistent, dedicated WebView profile and does not import Chrome or ChatGPT app cookies. Android System WebView must support separate profiles; otherwise the mode fails safely and Chrome remains available.
+- If login returns to the homepage, tap the return-to-linked-chat (↻) toolbar button. This reloads the original private link; confirm that you reached the intended conversation before continuing.
+- Drag the upper-left resize handle to adjust width and height. The square button switches between compact and expanded, and minus collapses the panel to a toolbar. Tap plus to restore it without reloading the web page. Tap × to close the WebView and stop the session.
+- The book remains touchable outside the panel. The panel is anchored to the bottom-right. The WebView stays attached while minimized, but continuous Voice during resizing/minimizing depends on the website and device.
+- Android may request microphone permission when you open the experiment. You can decline and still attempt text chat. If ChatGPT requests the microphone, the panel asks you to allow it for the exact chatgpt.com origin. Camera and other WebView permissions are denied.
+- The panel uses normal WebView navigation and TLS checks, without a JavaScript/native bridge, injected scripts, imported credentials, or a spoofed browser user agent. Some identity providers or ChatGPT may decline embedded sign-in or disable Voice. Use Chrome if this happens. The app does not call the OpenAI API or copy ChatGPT page contents.
+- Leaving the book, opening another companion, or backgrounding the reader closes the embedded WebView. The dedicated browser profile remains so the next opening can reuse the login, subject to ChatGPT's session policy.
+
+### Test the embedded mode on your Android device
+
+1. Open the linked book. Select the experiment and allow the Android microphone permission if you want to test voice.
+2. Sign in if prompted, return to the linked conversation, and check its title and previous messages. Send one text message.
+3. Start Voice using the website's own voice control and respond to the separate microphone prompt if it appears.
+4. While talking, turn a page outside the overlay. Resize it smaller than half the display, minimize it, continue speaking, and restore it. Confirm the same conversation remains open.
+5. Close the panel and reopen it. Confirm the account and linked history persist, but that closing ends active microphone use. Swap books and confirm the linked conversation changes.
+6. Test the Chrome option if embedded sign-in or Voice is blocked, and test a denied microphone permission.

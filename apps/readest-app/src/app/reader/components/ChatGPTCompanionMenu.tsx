@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
-import { Link2, MessageCircle, Mic, Settings2, Sparkles, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Link2, MessageCircle, Mic, PanelTop, Settings2, Sparkles, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '@/hooks/useTranslation';
 import { clearSecureItem, getSecureItem, setSecureItem } from '@/utils/bridge';
@@ -42,6 +42,69 @@ export default function ChatGPTCompanionMenu({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [geminiMode, setGeminiMode] = useState<GeminiMode | null>(null);
+  const embeddedLink = useRef<string | null>(null);
+  const mounted = useRef(true);
+
+  const closeEmbedded = () => {
+    const url = embeddedLink.current;
+    embeddedLink.current = null;
+    if (url) {
+      void invoke('plugin:native-bridge|open_external_url', {
+        payload: { url, chatgptEmbedded: 'close', chatgptSession: menuId },
+      }).catch(() => {});
+    }
+  };
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const url = embeddedLink.current;
+      embeddedLink.current = null;
+      if (url) {
+        void invoke('plugin:native-bridge|open_external_url', {
+          payload: { url, chatgptEmbedded: 'close', chatgptSession: menuId },
+        }).catch(() => {});
+      }
+    };
+  }, [menuId]);
+
+  const launchEmbedded = async () => {
+    const url = link && normalizeChatGPTConversationLink(link);
+    if (!url || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      // Android's permission is optional for text. Web content must still
+      // request and receive its own origin-scoped microphone permission.
+      await invoke('plugin:native-bridge|companion_request_microphone_permission').catch(() => {});
+      if (!mounted.current) return;
+      embeddedLink.current = url;
+      const result = await invoke<{ success: boolean }>('plugin:native-bridge|open_external_url', {
+        payload: { url, chatgptEmbedded: 'open', chatgptSession: menuId },
+      });
+      if (!result.success) throw new Error('Could not open embedded panel');
+      if (!mounted.current) {
+        void invoke('plugin:native-bridge|open_external_url', {
+          payload: { url, chatgptEmbedded: 'close', chatgptSession: menuId },
+        }).catch(() => {});
+        return;
+      }
+      setOpen(false);
+      setEditing(false);
+    } catch {
+      if (mounted.current) {
+        closeEmbedded();
+        setError(
+          _(
+            'Embedded ChatGPT could not open. Update Android System WebView or use the Chrome panel.',
+          ),
+        );
+      }
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
 
   useEffect(() => {
     let current = true;
@@ -67,6 +130,7 @@ export default function ChatGPTCompanionMenu({
   }, [storageKey, _]);
 
   const edit = () => {
+    closeEmbedded();
     setDraft(link ?? '');
     setError('');
     setEditing(true);
@@ -115,6 +179,7 @@ export default function ChatGPTCompanionMenu({
   const launchLinkedChat = async () => {
     const url = link && normalizeChatGPTConversationLink(link);
     if (!url || busy) return;
+    closeEmbedded();
     setBusy(true);
     setError('');
     try {
@@ -239,21 +304,30 @@ export default function ChatGPTCompanionMenu({
               <button
                 type='button'
                 className='btn btn-contrast min-h-11 w-full justify-start'
-                onClick={() => setGeminiMode('voice')}
+                onClick={() => {
+                  closeEmbedded();
+                  setGeminiMode('voice');
+                }}
               >
                 <Mic aria-hidden='true' className='size-5' /> {_('Gemini Live voice')}
               </button>
               <button
                 type='button'
                 className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
-                onClick={() => setGeminiMode('text')}
+                onClick={() => {
+                  closeEmbedded();
+                  setGeminiMode('text');
+                }}
               >
                 <MessageCircle aria-hidden='true' className='size-5' /> {_('Gemini text chat')}
               </button>
               <button
                 type='button'
                 className='btn btn-ghost min-h-11 w-full justify-start'
-                onClick={() => setGeminiMode('settings')}
+                onClick={() => {
+                  closeEmbedded();
+                  setGeminiMode('settings');
+                }}
               >
                 <Settings2 aria-hidden='true' className='size-4' /> {_('Gemini settings')}
               </button>
@@ -294,11 +368,21 @@ export default function ChatGPTCompanionMenu({
               >
                 <Sparkles aria-hidden='true' className='size-5' /> {_('Open ChatGPT panel')}
               </button>
+              <button
+                type='button'
+                className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
+                disabled={!link || busy || !loaded}
+                onClick={() => void launchEmbedded()}
+              >
+                <PanelTop aria-hidden='true' className='size-5' />{' '}
+                {_('Embedded ChatGPT (experimental)')}
+              </button>
               <div className='border-base-300 flex flex-wrap gap-1 border-t pt-1'>
                 <button
                   type='button'
                   className='btn btn-ghost min-h-11'
                   onClick={() => {
+                    closeEmbedded();
                     setOpen(false);
                     onOpenReadestAI();
                   }}
@@ -310,6 +394,7 @@ export default function ChatGPTCompanionMenu({
                     type='button'
                     className='btn btn-ghost min-h-11'
                     onClick={() => {
+                      closeEmbedded();
                       setOpen(false);
                       onOpenReadestVoice();
                     }}

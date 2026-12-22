@@ -182,3 +182,68 @@ it('offers both integrated Gemini modes from a single floating launcher without 
   expect(screen.getByTestId('gemini-panel').textContent).toBe('text:second-book');
   expect(mocks.invoke).not.toHaveBeenCalled();
 });
+
+it('only opens the isolated embedded panel with a linked private conversation', async () => {
+  const view = renderBook('first-book');
+  openMenu();
+  await screen.findByRole('button', { name: 'Link conversation' });
+  expect(
+    screen.getByRole<HTMLButtonElement>('button', { name: 'Embedded ChatGPT (experimental)' })
+      .disabled,
+  ).toBe(true);
+  view.unmount();
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  const linked = renderBook('first-book');
+  openMenu();
+  await screen.findByText('Linked to this book');
+  fireEvent.click(screen.getByRole('button', { name: 'Embedded ChatGPT (experimental)' }));
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
+  expect(mocks.invoke.mock.calls[0]).toEqual([
+    'plugin:native-bridge|companion_request_microphone_permission',
+  ]);
+  const payload = mocks.invoke.mock.calls[1]![1].payload;
+  expect(payload).toEqual({
+    url: firstChat,
+    chatgptEmbedded: 'open',
+    chatgptSession: expect.any(String),
+  });
+  await waitFor(() => expect(screen.queryByText('Linked to this book')).toBeNull());
+  linked.unmount();
+  expect(mocks.invoke.mock.calls[2]).toEqual([
+    'plugin:native-bridge|open_external_url',
+    { payload: { ...payload, chatgptEmbedded: 'close' } },
+  ]);
+});
+
+it('permits text-only embedded mode when microphone permission is denied', async () => {
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  mocks.invoke.mockResolvedValueOnce({ granted: false });
+  renderBook('first-book');
+  openMenu();
+  await screen.findByText('Linked to this book');
+  fireEvent.click(screen.getByRole('button', { name: 'Embedded ChatGPT (experimental)' }));
+  await waitFor(() =>
+    expect(mocks.invoke).toHaveBeenCalledWith('plugin:native-bridge|open_external_url', {
+      payload: { url: firstChat, chatgptEmbedded: 'open', chatgptSession: expect.any(String) },
+    }),
+  );
+});
+
+it('keeps Chrome available if embedded WebView cannot open', async () => {
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  mocks.invoke.mockResolvedValueOnce({ granted: true });
+  mocks.invoke.mockRejectedValueOnce(new Error('Isolated profile unavailable'));
+  renderBook('first-book');
+  openMenu();
+  await screen.findByText('Linked to this book');
+  fireEvent.click(screen.getByRole('button', { name: 'Embedded ChatGPT (experimental)' }));
+  expect((await screen.findByRole('alert')).textContent).toContain(
+    'Embedded ChatGPT could not open',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Open ChatGPT panel' }));
+  await waitFor(() =>
+    expect(mocks.invoke).toHaveBeenCalledWith('plugin:native-bridge|open_external_url', {
+      payload: { url: firstChat, chatgptPanel: true },
+    }),
+  );
+});

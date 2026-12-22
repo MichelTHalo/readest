@@ -141,6 +141,8 @@ class SetScreenBrightnessRequestArgs {
 class OpenExternalUrlArgs {
     var url: String? = null
     var chatgptPanel: Boolean? = null
+    var chatgptEmbedded: String? = null
+    var chatgptSession: String? = null
 }
 
 @InvokeArg
@@ -382,6 +384,12 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
 
     // The in-app browser presented by `open_web_browser` (#5775); null when closed.
     private var activeWebBrowser: WebBrowserController? = null
+    private var embeddedChatGPT: EmbeddedChatGPTPanel? = null
+
+    private fun closeEmbeddedChatGPT() {
+        embeddedChatGPT?.close()
+        embeddedChatGPT = null
+    }
 
     private var sensorManager: SensorManager? = null
     private var ambientLightListening = false
@@ -434,6 +442,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     }
 
     override fun onDestroy() {
+        closeEmbeddedChatGPT()
         stopLiveAudio()
         companionVoiceRecognizer?.close()
         companionVoiceRecognizer = null
@@ -520,7 +529,10 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         override fun onActivityStarted(a: Activity) {}
         override fun onActivityPaused(a: Activity) {}
         override fun onActivityStopped(a: Activity) {
-            if (a === activity) stopLiveAudio(notify = true)
+            if (a === activity) {
+                stopLiveAudio(notify = true)
+                closeEmbeddedChatGPT()
+            }
         }
         override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
         override fun onActivityDestroyed(a: Activity) {}
@@ -1585,6 +1597,46 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     fun open_external_url(invoke: Invoke) {
         val args = invoke.parseArgs(OpenExternalUrlArgs::class.java)
         val url = args.url ?: ""
+        if (args.chatgptEmbedded != null) {
+            val target = ChatGPTPanelTarget.parse(url)
+            val session = args.chatgptSession
+            if (target == null || session.isNullOrBlank() || session.length > 150) {
+                invoke.reject("Expected a private ChatGPT conversation URL and session")
+                return
+            }
+            activity.runOnUiThread {
+                when (args.chatgptEmbedded) {
+                    "close" -> {
+                        if (embeddedChatGPT?.session == session && embeddedChatGPT?.target == target) {
+                            closeEmbeddedChatGPT()
+                        }
+                        invoke.resolve(JSObject().apply { put("success", true) })
+                    }
+                    "open" -> {
+                        try {
+                            val existing = embeddedChatGPT
+                            if (existing != null && existing.isOpen && existing.session == session &&
+                                existing.target == target) {
+                                existing.restore()
+                            } else {
+                                closeEmbeddedChatGPT()
+                                stopLiveAudio(notify = true)
+                                companionVoiceRecognizer?.close()
+                                embeddedChatGPT = EmbeddedChatGPTPanel(activity, target, session).also {
+                                    it.show()
+                                }
+                            }
+                            invoke.resolve(JSObject().apply { put("success", true) })
+                        } catch (_: Exception) {
+                            closeEmbeddedChatGPT()
+                            invoke.reject("Embedded ChatGPT requires a compatible Android System WebView")
+                        }
+                    }
+                    else -> invoke.reject("Invalid embedded ChatGPT action")
+                }
+            }
+            return
+        }
         if (args.chatgptPanel == true) {
             openChatGPTPanel(url, invoke)
             return
@@ -1613,6 +1665,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         }
         activity.runOnUiThread {
             try {
+                closeEmbeddedChatGPT()
                 val metrics = activity.resources.displayMetrics
                 val customTab = CustomTabsIntent.Builder()
                     .setInitialActivityHeightPx((metrics.heightPixels * 0.60).roundToInt().coerceAtLeast(1))

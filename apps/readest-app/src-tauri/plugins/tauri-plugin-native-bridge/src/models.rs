@@ -366,6 +366,11 @@ pub struct OpenExternalUrlRequest {
     /// Android-only partial browser panel for a linked ChatGPT conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chatgpt_panel: Option<bool>,
+    /// Android-only isolated WebView experiment; "open" or "close".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chatgpt_embedded: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chatgpt_session: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
