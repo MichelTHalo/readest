@@ -522,7 +522,10 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     // Tauri declares Plugin.onResume but never registers the observer that calls it.
     private val lifecycleCallbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityResumed(resumed: Activity) {
-            if (resumed === activity) releaseBrightnessOverride()
+            if (resumed === activity) {
+                releaseBrightnessOverride()
+                embeddedChatGPT?.onHostResumed()
+            }
         }
 
         override fun onActivityCreated(a: Activity, b: Bundle?) {}
@@ -531,7 +534,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         override fun onActivityStopped(a: Activity) {
             if (a === activity) {
                 stopLiveAudio(notify = true)
-                closeEmbeddedChatGPT()
+                if (embeddedChatGPT?.onHostStopped() == false) closeEmbeddedChatGPT()
             }
         }
         override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}

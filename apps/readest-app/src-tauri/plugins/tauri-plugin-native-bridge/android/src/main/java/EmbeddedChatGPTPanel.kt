@@ -17,6 +17,8 @@ import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceError
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -55,6 +57,8 @@ internal class EmbeddedChatGPTPanel(
     private var customHeight: Int? = null
     private var open = false
     private var disposed = false
+    private var foreground = true
+    private var microphoneGranted = false
     val isOpen: Boolean get() = open
 
     private fun dp(value: Int): Int =
@@ -71,7 +75,12 @@ internal class EmbeddedChatGPTPanel(
         try {
             web = WebView(activity)
             WebViewCompat.setProfile(web, "readest-chatgpt-companion")
-            WebViewCompat.getProfile(web).cookieManager.setAcceptCookie(true)
+            // OpenAI's normal authentication flow can need cross-site cookies.
+            // Only the dedicated ChatGPT profile/WebView gets this policy.
+            WebViewCompat.getProfile(web).cookieManager.apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(web, true)
+            }
             web.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -93,6 +102,20 @@ internal class EmbeddedChatGPTPanel(
 
                 override fun onPageFinished(view: WebView, url: String) {
                     if (open) WebViewCompat.getProfile(view).cookieManager.flush()
+                }
+
+                override fun onReceivedError(
+                    view: WebView, request: WebResourceRequest, error: WebResourceError,
+                ) {
+                    if (open && foreground && request.isForMainFrame)
+                        toast("Embedded browser could not load ${request.url.host ?: "page"} (error ${error.errorCode}).")
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView, request: WebResourceRequest, response: WebResourceResponse,
+                ) {
+                    if (open && foreground && request.isForMainFrame)
+                        toast("Embedded browser: ${request.url.host ?: "page"} returned HTTP ${response.statusCode}.")
                 }
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -250,19 +273,41 @@ internal class EmbeddedChatGPTPanel(
         sizePanel()
     }
 
+    // Keep the same login page when the user briefly opens their mail app.
+    // If this WebView has ever received microphone access, destroy it instead
+    // of relying on WebView.onPause() to stop media capture.
+    fun onHostStopped(): Boolean {
+        if (!open || microphoneGranted) return false
+        foreground = false
+        micRequest?.deny()
+        micRequest = null
+        micDialog?.dismiss()
+        micDialog = null
+        web.onPause()
+        return true
+    }
+
+    fun onHostResumed() {
+        if (!open || foreground) return
+        foreground = true
+        web.onResume()
+    }
+
     private fun blocked(uri: Uri): Boolean {
         val allowed = uri.scheme == "https" && uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
             uri.host in setOf(
-                "chatgpt.com", "auth.openai.com", "auth0.openai.com",
+                "chatgpt.com", "www.chatgpt.com", "chat.openai.com",
+                "openai.com", "www.openai.com", "auth.openai.com", "auth0.openai.com",
+                "setup.auth.openai.com", "challenges.cloudflare.com",
                 "accounts.google.com", "appleid.apple.com", "login.microsoftonline.com", "login.live.com"
             )
-        if (!allowed) toast("This page isn't supported in the embedded browser. Use Chrome if needed.")
+        if (!allowed) toast("Embedded browser blocked ${uri.host ?: "this address"}. Use Chrome if needed.")
         return !allowed
     }
 
     private fun askForMicrophone(request: PermissionRequest) {
         val origin = request.origin
-        if (!open || minimized || micRequest != null || origin.scheme != "https" ||
+        if (!open || !foreground || minimized || micRequest != null || origin.scheme != "https" ||
             origin.host != "chatgpt.com" || origin.userInfo != null ||
             (origin.port != -1 && origin.port != 443) ||
             !request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) ||
@@ -276,8 +321,10 @@ internal class EmbeddedChatGPTPanel(
             if (micRequest !== request) return
             micRequest = null
             micDialog = null
-            if (grant && open) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
-            else request.deny()
+            if (grant && open && foreground) {
+                microphoneGranted = true
+                request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            } else request.deny()
         }
         micDialog = AlertDialog.Builder(activity)
             .setTitle("Allow ChatGPT microphone?")
