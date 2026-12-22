@@ -81,6 +81,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::start_ambient_light_updates,
             commands::stop_ambient_light_updates,
             commands::get_external_sdcard_path,
+            commands::open_reading_companion,
             commands::open_external_url,
             commands::show_lookup_popover,
             commands::get_lookup_apps,

@@ -27,6 +27,7 @@ permissions = [
   "allow-start-ambient-light-updates",
   "allow-stop-ambient-light-updates",
   "allow-get-external-sdcard-path",
+  "allow-open-reading-companion",
   "allow-open-external-url",
   "allow-show-lookup-popover",
   "allow-get-lookup-apps",

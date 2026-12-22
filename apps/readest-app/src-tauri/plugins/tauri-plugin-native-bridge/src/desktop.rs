@@ -209,6 +209,13 @@ impl<R: Runtime> NativeBridge<R> {
         Err(crate::Error::UnsupportedPlatformError)
     }
 
+    pub fn open_reading_companion(
+        &self,
+        _payload: OpenReadingCompanionRequest,
+    ) -> crate::Result<OpenExternalUrlResponse> {
+        Err(crate::Error::UnsupportedPlatformError)
+    }
+
     pub fn open_external_url(
         &self,
         _payload: OpenExternalUrlRequest,

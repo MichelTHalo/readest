@@ -1,0 +1,140 @@
+name: Readest Split Android APK (debug)
+
+on:
+  push:
+    branches:
+      - split-companion
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: split-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out source and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+
+      # Test signing key retained between builds so Beta APKs install as updates.
+      # GitHub may evict the cache later; this key is not for production releases.
+      - name: Restore beta debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: readest-split-beta-debug-signature-v1
+
+      - name: Initialize beta debug signing key
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android NDK
+        run: sdkmanager 'ndk;28.2.13676358'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test companion preferences and launch contract
+        run: pnpm --filter @readest/readest-app exec vitest run src/__tests__/services/readingCompanion.test.ts
+
+      - name: Prepare PDF.js vendor assets
+        run: pnpm --filter @readest/readest-app setup-vendors
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/readest-app/src-tauri
+
+      - name: Configure frontend
+        run: |
+          echo 'NEXT_PUBLIC_APP_PLATFORM=tauri' >> .env.local
+          cp .env.local apps/readest-app/.env.local
+
+      - name: Compile Android debug APK
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+          COMPANION_BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          export COMPANION_DEBUG_KEYSTORE="$HOME/.android/debug.keystore"
+          test -s "$COMPANION_DEBUG_KEYSTORE"
+          cd apps/readest-app
+          rm -rf src-tauri/gen/android
+          pnpm tauri android init
+          pnpm tauri icon ../../data/icons/readest-book.png
+          git restore .
+          pnpm tauri android build --debug --target aarch64
+          mkdir -p ../../build-artifacts
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*-debug.apk' | head -n 1)
+          test -n "$APK" && test -f "$APK"
+          cp "$APK" ../../build-artifacts/Readest-Split-Beta-${{ github.run_number }}-arm64-debug.apk
+
+      - name: Verify APK package identity and signing
+        run: |
+          APK="build-artifacts/Readest-Split-Beta-${{ github.run_number }}-arm64-debug.apk"
+          test -s "$APK"
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          test -x "$BUILD_TOOLS_DIR/aapt"
+          test -x "$BUILD_TOOLS_DIR/apksigner"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/companion-signature.txt
+          # Never publish an APK unless it was signed by the cached CI key.
+          EXPECTED=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android | awk '/SHA256:/{gsub(/:/,"",$2);print tolower($2);exit}')
+          ACTUAL=$(grep -m1 'Signer: certificate SHA-256 digest:' /tmp/companion-signature.txt | awk '{print $NF}')
+          echo "Expected signing certificate: $EXPECTED"
+          echo "APK signing certificate:      $ACTUAL"
+          test -n "$EXPECTED" && test "$EXPECTED" = "$ACTUAL"
+          "$BUILD_TOOLS_DIR/aapt" dump badging "$APK" > /tmp/companion-identity.txt
+          grep -Fq "name='com.michelthalo.readestsplit'" /tmp/companion-identity.txt
+          grep -Fxq "application-label:'Readest Split Beta'" /tmp/companion-identity.txt
+          grep -Fq "versionCode='${{ github.run_number }}'" /tmp/companion-identity.txt
+          head -n 2 /tmp/companion-identity.txt
+          {
+            echo "## Readest Split Beta APK"
+            echo 'Single APK, Android arm64, debug signing'
+            echo '### Android app identity'
+            cat /tmp/companion-identity.txt
+            echo '### Signing certificate'
+            grep 'Signer #1 certificate SHA-256 digest:' /tmp/companion-signature.txt || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: readest-split-beta-android-arm64-debug
+          path: build-artifacts/Readest-Split-Beta-${{ github.run_number }}-arm64-debug.apk
+          if-no-files-found: error
+          retention-days: 7

@@ -228,6 +228,14 @@ pub(crate) async fn get_external_sdcard_path<R: Runtime>(
 }
 
 #[command]
+pub(crate) async fn open_reading_companion<R: Runtime>(
+    app: AppHandle<R>,
+    payload: OpenReadingCompanionRequest,
+) -> Result<OpenExternalUrlResponse> {
+    app.native_bridge().open_reading_companion(payload)
+}
+
+#[command]
 pub(crate) async fn open_external_url<R: Runtime>(
     app: AppHandle<R>,
     payload: OpenExternalUrlRequest,

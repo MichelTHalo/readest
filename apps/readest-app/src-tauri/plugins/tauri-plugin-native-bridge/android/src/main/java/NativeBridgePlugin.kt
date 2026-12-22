@@ -143,6 +143,12 @@ class OpenExternalUrlArgs {
 }
 
 @InvokeArg
+class OpenReadingCompanionArgs {
+    var app: String = "chatgpt"
+    var automatic: Boolean = false
+}
+
+@InvokeArg
 class ShowLookupPopoverArgs {
     var word: String? = null
 }
@@ -1428,6 +1434,37 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                 )
                 ret.put("manageStorage", "prompt")
                 invoke.resolve(ret)
+            }
+        }
+    }
+
+    // Launch the installed app in Android's own multi-window mode, never a web panel.
+    @Command
+    fun open_reading_companion(invoke: Invoke) {
+        val args = invoke.parseArgs(OpenReadingCompanionArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                val packageName = when (args.app) {
+                    "chatgpt" -> "com.openai.chatgpt"
+                    "gemini" -> "com.google.android.apps.bard"
+                    else -> throw IllegalArgumentException("Unknown reading companion")
+                }
+                if (Build.VERSION.SDK_INT < 32 && !activity.isInMultiWindowMode) {
+                    throw IllegalStateException("Open split screen from Android Recents on this device.")
+                }
+                // Do not replace an existing adjacent app or restart a voice session
+                // automatically when the reader changes books within split screen.
+                if (!(args.automatic && activity.isInMultiWindowMode)) {
+                    val launchIntent = activity.packageManager.getLaunchIntentForPackage(packageName)
+                        ?: throw IllegalStateException("Install the selected companion app first.")
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+                    activity.startActivity(launchIntent)
+                }
+                val result = JSObject()
+                result.put("success", true)
+                invoke.resolve(result)
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "Could not open the reading companion.")
             }
         }
     }

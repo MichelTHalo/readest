@@ -295,6 +295,23 @@ impl<R: Runtime> NativeBridge<R> {
 }
 
 impl<R: Runtime> NativeBridge<R> {
+    pub fn open_reading_companion(
+        &self,
+        payload: OpenReadingCompanionRequest,
+    ) -> crate::Result<OpenExternalUrlResponse> {
+        #[cfg(target_os = "android")]
+        {
+            self.0
+                .run_mobile_plugin("open_reading_companion", payload)
+                .map_err(Into::into)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = payload;
+            Err(crate::Error::UnsupportedPlatformError)
+        }
+    }
+
     pub fn open_external_url(
         &self,
         payload: OpenExternalUrlRequest,

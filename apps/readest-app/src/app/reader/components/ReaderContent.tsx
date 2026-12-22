@@ -52,6 +52,7 @@ import SideBar from './sidebar/SideBar';
 import Notebook from './notebook/Notebook';
 import LocalSendManager from '@/components/localsend/LocalSendManager';
 import BooksGrid from './BooksGrid';
+import ReadingCompanionButton from './ReadingCompanionButton';
 import SettingsDialog from '@/components/settings/SettingsDialog';
 import AudiobookPairingDialog from './audiobook/AudiobookPairingDialog';
 import HardcoverLinkDialog from './hardcover/HardcoverLinkDialog';
@@ -510,6 +511,7 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
           onClose={() => setPageboundLinkBookKey(null)}
         />
       )}
+      {appService?.isAndroidApp && <ReadingCompanionButton bookKey={bookKeys[0]!} />}
       <Notebook />
       <LocalSendManager />
       {showDetailsBook && (

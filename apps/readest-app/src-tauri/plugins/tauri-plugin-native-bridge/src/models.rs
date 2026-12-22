@@ -332,6 +332,13 @@ pub struct RequestManageStoragePermissionResponse {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct OpenReadingCompanionRequest {
+    pub app: String,
+    pub automatic: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OpenExternalUrlRequest {
     pub url: String,
 }

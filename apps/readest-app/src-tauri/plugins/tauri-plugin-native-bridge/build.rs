@@ -25,6 +25,7 @@ const COMMANDS: &[&str] = &[
     "start_ambient_light_updates",
     "stop_ambient_light_updates",
     "get_external_sdcard_path",
+    "open_reading_companion",
     "open_external_url",
     "show_lookup_popover",
     "get_lookup_apps",

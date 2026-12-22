@@ -85,6 +85,7 @@ import { getConnectorHealth } from '@/services/sync/dataFlow/log';
 import DataFlowPage from './integrations/DataFlowPage';
 import { useFlowConnectors, useFlowState } from './integrations/useFlowConnectors';
 import SubPageHeader from './SubPageHeader';
+import ReadingCompanionSettings from './ReadingCompanionSettings';
 import { BoxedList, NavigationRow, SectionTitle, SettingLabel, Tips } from './primitives';
 
 type SubPage =
@@ -687,6 +688,8 @@ const IntegrationsPanel: React.FC = () => {
           {_('Connect Readest to external services for sync, highlights, and catalogs.')}
         </p>
       </div>
+
+      {appService?.isAndroidApp && <ReadingCompanionSettings />}
 
       {/* Nearby BookDrop is the one integration that is on by default, and it
           listens on the local network, so it leads the panel (#6360). */}
