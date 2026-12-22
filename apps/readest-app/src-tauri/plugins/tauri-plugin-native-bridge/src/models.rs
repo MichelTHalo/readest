@@ -356,9 +356,6 @@ pub struct OpenExternalUrlRequest {
     /// Android-only partial browser panel for a linked ChatGPT conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chatgpt_panel: Option<bool>,
-    /// Android-only request for a regular, manually minimizable Chrome tab.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chatgpt_compact_voice: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

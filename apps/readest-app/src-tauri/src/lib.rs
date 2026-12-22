@@ -1013,7 +1013,6 @@ pub fn run() {
                                     .open_external_url(OpenExternalUrlRequest {
                                         url: url_str,
                                         chatgpt_panel: None,
-                                        chatgpt_compact_voice: None,
                                     })
                                 {
                                     Ok(result) => println!("Result: {:?}", result),

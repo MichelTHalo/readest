@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
-import { Link2, MessageCircle, Mic, Settings2, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Link2, Settings2, Sparkles, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '@/hooks/useTranslation';
 import { clearSecureItem, getSecureItem, setSecureItem } from '@/utils/bridge';
@@ -38,6 +38,29 @@ export default function ChatGPTCompanionMenu({
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pressOrigin = useRef<{ x: number; y: number } | null>(null);
+  const held = useRef(false);
+
+  const cancelPress = () => {
+    if (pressTimer.current !== null) clearTimeout(pressTimer.current);
+    pressTimer.current = null;
+    pressOrigin.current = null;
+  };
+
+  useEffect(
+    () => () => {
+      if (pressTimer.current !== null) clearTimeout(pressTimer.current);
+    },
+    [],
+  );
+
+  const openSettings = () => {
+    cancelPress();
+    held.current = true;
+    setOpen(true);
+    setEditing(false);
+  };
 
   useEffect(() => {
     let current = true;
@@ -108,18 +131,14 @@ export default function ChatGPTCompanionMenu({
 
   // The Chrome panel receives the exact saved conversation URL. Never
   // fall back to an external app or start a different conversation.
-  const launchLinkedChat = async (compactVoice = false) => {
+  const launchLinkedChat = async () => {
     const url = link && normalizeChatGPTConversationLink(link);
     if (!url || busy) return;
     setBusy(true);
     setError('');
     try {
       const result = await invoke<{ success: boolean }>('plugin:native-bridge|open_external_url', {
-        payload: {
-          url,
-          chatgptPanel: true,
-          ...(compactVoice ? { chatgptCompactVoice: true } : {}),
-        },
+        payload: { url, chatgptPanel: true },
       });
       if (!result.success) throw new Error('Could not open the link');
       setOpen(false);
@@ -255,21 +274,8 @@ export default function ChatGPTCompanionMenu({
                 disabled={!link || busy || !loaded}
                 onClick={() => void launchLinkedChat()}
               >
-                <MessageCircle aria-hidden='true' className='size-5' /> {_('Open ChatGPT panel')}
+                <Sparkles aria-hidden='true' className='size-5' /> {_('Open ChatGPT panel')}
               </button>
-              <button
-                type='button'
-                className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
-                disabled={!link || busy || !loaded}
-                onClick={() => void launchLinkedChat(true)}
-              >
-                <Mic aria-hidden='true' className='size-5' /> {_('Compact voice (experiment)')}
-              </button>
-              <p className='text-base-content/70 text-xs'>
-                {_(
-                  'For compact voice, start Voice in ChatGPT, then tap Chrome’s minimize control. Audio while minimized is experimental.',
-                )}
-              </p>
               <div className='border-base-300 flex flex-wrap gap-1 border-t pt-1'>
                 <button
                   type='button'
@@ -303,59 +309,65 @@ export default function ChatGPTCompanionMenu({
           )}
         </section>
       )}
-      <div className='flex items-center gap-2'>
-        {loaded && link && !open && (
-          <button
-            type='button'
-            className='btn btn-outline btn-circle h-11 w-11 bg-base-100 shadow-lg'
-            aria-label={_('ChatGPT companion settings')}
-            aria-expanded={false}
-            disabled={busy}
-            onClick={() => {
-              setOpen(true);
-              setEditing(false);
-            }}
-          >
-            <Settings2 aria-hidden='true' className='size-5' />
-          </button>
-        )}
-        <button
-          type='button'
-          onClick={() => {
-            if (loaded && link && !open) {
-              void launchLinkedChat();
-            } else {
-              setOpen(!open);
-              setEditing(false);
-            }
-          }}
-          aria-label={
-            loaded && link && !open ? _('Open linked ChatGPT panel') : _('ChatGPT companion')
+      <button
+        type='button'
+        onPointerDown={(event) => {
+          cancelPress();
+          held.current = false;
+          if (event.button !== 0 || !loaded || !link || open || busy) return;
+          pressOrigin.current = { x: event.clientX, y: event.clientY };
+          pressTimer.current = setTimeout(openSettings, 500);
+        }}
+        onPointerMove={(event) => {
+          const origin = pressOrigin.current;
+          if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 12) {
+            cancelPress();
           }
-          aria-expanded={open}
-          disabled={busy}
-          aria-controls={open ? menuId : undefined}
-          className='btn btn-contrast btn-circle h-14 w-14 shadow-lg'
-        >
-          {open ? (
-            <X aria-hidden='true' className='size-6' />
-          ) : (
-            <MessageCircle aria-hidden='true' className='size-6' />
-          )}
-        </button>
-        {loaded && link && !open && (
-          <button
-            type='button'
-            className='btn btn-outline btn-circle h-14 w-14 bg-base-100 shadow-lg'
-            aria-label={_('Open compact ChatGPT voice')}
-            title={_('Compact voice (experiment)')}
-            disabled={busy}
-            onClick={() => void launchLinkedChat(true)}
-          >
-            <Mic aria-hidden='true' className='size-6' />
-          </button>
+        }}
+        onPointerUp={cancelPress}
+        onPointerCancel={cancelPress}
+        onPointerLeave={cancelPress}
+        onContextMenu={(event) => {
+          if (!loaded || !link || busy) return;
+          event.preventDefault();
+          if (!open) openSettings();
+        }}
+        onKeyDown={(event) => {
+          if (!loaded || !link || open || busy) return;
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+            event.preventDefault();
+            openSettings();
+          }
+        }}
+        onClick={(event) => {
+          if (held.current && event.detail > 0) {
+            held.current = false;
+            return;
+          }
+          held.current = false;
+          if (loaded && link && !open) {
+            void launchLinkedChat();
+          } else {
+            setOpen(!open);
+            setEditing(false);
+          }
+        }}
+        aria-label={
+          loaded && link && !open ? _('Open linked ChatGPT panel') : _('ChatGPT companion')
+        }
+        title={loaded && link && !open ? _('Tap to open ChatGPT. Hold for settings.') : undefined}
+        aria-keyshortcuts={loaded && link && !open ? 'Shift+F10' : undefined}
+        aria-expanded={open}
+        disabled={busy}
+        aria-controls={open ? menuId : undefined}
+        className='btn btn-contrast btn-circle h-14 w-14 select-none shadow-lg'
+      >
+        {open ? (
+          <X aria-hidden='true' className='size-6' />
+        ) : (
+          <Sparkles aria-hidden='true' className='size-6' />
         )}
-      </div>
+      </button>
     </div>
   );
 }

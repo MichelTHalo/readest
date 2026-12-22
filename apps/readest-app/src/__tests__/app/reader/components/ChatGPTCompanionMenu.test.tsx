@@ -139,7 +139,7 @@ it('removes only the current book link and prevents further launches', async () 
   mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
   mocks.links.set(bookChatGPTLinkKey('second-book'), otherChat);
   renderBook('first-book');
-  fireEvent.click(await screen.findByRole('button', { name: 'ChatGPT companion settings' }));
+  fireEvent.contextMenu(await screen.findByRole('button', { name: 'Open linked ChatGPT panel' }));
   fireEvent.click(screen.getByRole('button', { name: 'Edit link' }));
   fireEvent.click(screen.getByRole('button', { name: 'Remove link' }));
   await screen.findByText('No conversation linked');
@@ -150,20 +150,47 @@ it('removes only the current book link and prevents further launches', async () 
   ).toBe(true);
 });
 
-it('launches compact voice in a distinct minimizable tab for the same linked conversation', async () => {
+it('shows only one floating launcher and opens the same partial panel on tap', async () => {
   mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
   renderBook('first-book');
-  const voice = await screen.findByRole('button', { name: 'Open compact ChatGPT voice' });
-  fireEvent.click(voice);
+  const launcher = await screen.findByRole('button', { name: 'Open linked ChatGPT panel' });
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  fireEvent.click(launcher);
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1));
   expect(mocks.invoke.mock.calls[0]).toEqual([
     'plugin:native-bridge|open_external_url',
-    { payload: { url: firstChat, chatgptPanel: true, chatgptCompactVoice: true } },
-  ]);
-  fireEvent.click(screen.getByRole('button', { name: 'Open linked ChatGPT panel' }));
-  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
-  expect(mocks.invoke.mock.calls[1]).toEqual([
-    'plugin:native-bridge|open_external_url',
     { payload: { url: firstChat, chatgptPanel: true } },
   ]);
+});
+
+it('long press opens link settings without opening the browser', async () => {
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  renderBook('first-book');
+  const launcher = await screen.findByRole('button', { name: 'Open linked ChatGPT panel' });
+  fireEvent.pointerDown(launcher, { button: 0, clientX: 12, clientY: 12 });
+  await screen.findByRole('button', { name: 'Edit link' }, { timeout: 1500 });
+  fireEvent.pointerUp(launcher, { button: 0 });
+  fireEvent.click(launcher, { detail: 1 });
+  expect(screen.getByRole('button', { name: 'Edit link' })).toBeTruthy();
+  expect(mocks.invoke).not.toHaveBeenCalled();
+});
+
+it('a cancelled or moved press does not open settings', async () => {
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  renderBook('first-book');
+  const launcher = await screen.findByRole('button', { name: 'Open linked ChatGPT panel' });
+  fireEvent.pointerDown(launcher, { button: 0, clientX: 12, clientY: 12 });
+  fireEvent.pointerMove(launcher, { clientX: 45, clientY: 12 });
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(screen.queryByRole('button', { name: 'Edit link' })).toBeNull();
+  expect(mocks.invoke).not.toHaveBeenCalled();
+});
+
+it('opens link settings with the keyboard context menu shortcut', async () => {
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  renderBook('first-book');
+  const launcher = await screen.findByRole('button', { name: 'Open linked ChatGPT panel' });
+  fireEvent.keyDown(launcher, { key: 'F10', shiftKey: true });
+  expect(screen.getByRole('button', { name: 'Edit link' })).toBeTruthy();
+  expect(mocks.invoke).not.toHaveBeenCalled();
 });
