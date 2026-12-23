@@ -125,6 +125,7 @@ export default function ChatGPTCompanionMenu({
     if (rect && rect.width > 0 && rect.height > 0) {
       return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
     }
+    return undefined;
   };
 
   const updateEmbeddedPosition = (anchor = launcherRect()) => {
