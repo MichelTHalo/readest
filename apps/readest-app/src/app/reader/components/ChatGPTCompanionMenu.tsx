@@ -21,7 +21,7 @@ type Props = {
 };
 
 /**
- * Single per-book companion chooser: integrated Gemini or the linked private ChatGPT panel.
+ * Single per-book ChatGPT shortcut. Long-press opens the companion settings and fallbacks.
  */
 export default function ChatGPTCompanionMenu({
   bookHash,
@@ -44,6 +44,22 @@ export default function ChatGPTCompanionMenu({
   const [geminiMode, setGeminiMode] = useState<GeminiMode | null>(null);
   const embeddedLink = useRef<string | null>(null);
   const mounted = useRef(true);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdStart = useRef<{ x: number; y: number } | null>(null);
+  const suppressClick = useRef(false);
+
+  const cancelHold = () => {
+    if (holdTimer.current !== null) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+    holdStart.current = null;
+  };
+
+  useEffect(
+    () => () => {
+      if (holdTimer.current !== null) clearTimeout(holdTimer.current);
+    },
+    [],
+  );
 
   const closeEmbedded = () => {
     const url = embeddedLink.current;
@@ -95,6 +111,7 @@ export default function ChatGPTCompanionMenu({
     } catch {
       if (mounted.current) {
         closeEmbedded();
+        setOpen(true);
         setError(
           _(
             'Embedded ChatGPT could not open. Update Android System WebView or use the Chrome panel.',
@@ -136,6 +153,30 @@ export default function ChatGPTCompanionMenu({
     setEditing(true);
   };
 
+  const showOptions = () => {
+    setOpen(true);
+    setEditing(false);
+  };
+
+  const activateShortcut = () => {
+    if (suppressClick.current) {
+      suppressClick.current = false;
+      return;
+    }
+    if (busy || !loaded) return;
+    if (open) {
+      setOpen(false);
+      setEditing(false);
+      return;
+    }
+    if (link) {
+      void launchEmbedded();
+    } else {
+      setOpen(true);
+      edit();
+    }
+  };
+
   const save = async () => {
     const valid = normalizeChatGPTConversationLink(draft);
     if (!valid) {
@@ -151,6 +192,7 @@ export default function ChatGPTCompanionMenu({
       if (!result.success) throw new Error('Could not save the link');
       setLink(valid);
       setEditing(false);
+      setOpen(false);
     } catch {
       setError(_('Could not save the ChatGPT link on this device.'));
     } finally {
@@ -414,13 +456,44 @@ export default function ChatGPTCompanionMenu({
       )}
       <button
         type='button'
-        onClick={() => {
-          setOpen(!open);
-          setEditing(false);
+        onClick={activateShortcut}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          cancelHold();
+          suppressClick.current = false;
+          holdStart.current = { x: event.clientX, y: event.clientY };
+          holdTimer.current = setTimeout(() => {
+            suppressClick.current = true;
+            cancelHold();
+            showOptions();
+          }, 550);
         }}
-        aria-label={_('AI companion')}
+        onPointerMove={(event) => {
+          const start = holdStart.current;
+          if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 12) {
+            cancelHold();
+          }
+        }}
+        onPointerUp={cancelHold}
+        onPointerCancel={cancelHold}
+        onPointerLeave={cancelHold}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          if (holdStart.current) suppressClick.current = true;
+          cancelHold();
+          showOptions();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+            event.preventDefault();
+            suppressClick.current = false;
+            showOptions();
+          }
+        }}
+        aria-label={open ? _('Close AI companion options') : _('Open linked ChatGPT')}
+        title={_('Tap to open ChatGPT. Long-press for companion options.')}
         aria-expanded={open}
-        disabled={busy}
+        disabled={busy || !loaded}
         aria-controls={open ? menuId : undefined}
         className='btn btn-contrast btn-circle h-14 w-14 select-none shadow-lg'
       >

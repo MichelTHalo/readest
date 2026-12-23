@@ -6,7 +6,7 @@ Install Readest ChatGPT Beta (`com.michelthalo.readestcompanion.chatgpt`) alongs
 
 Open a book, then use the floating ChatGPT companion button to link an existing private conversation. Open the conversation in ChatGPT on the web and copy its address, not a shared snapshot or a project overview. Both private conversation URLs and project conversation URLs are accepted. The native panel also validates the origin and conversation path.
 
-Tap the single floating sparkle (AI) button and select Open ChatGPT panel to open the saved conversation in Chrome's Partial Custom Tab. Change or remove the link in the same chooser. The chooser also offers integrated Gemini Live voice and text chat, with its own separate history. See [Gemini Live companion](companion-gemini-live.md).
+Tap the single floating sparkle (AI) button to open the saved conversation directly in the embedded ChatGPT panel. A second tap restores the existing panel without reloading its conversation. If a book has no link, the shortcut opens the link editor. Long-press the button to open companion options, edit or remove the link, or choose Open ChatGPT panel (Chrome's Partial Custom Tab). The options also offer integrated Gemini Live voice and text chat, with their own separate history. See [Gemini Live companion](companion-gemini-live.md).
 
 The panel requests a resizable bottom sheet on narrow screens, a side sheet on screens wider than 720dp, and interaction with the reader behind the panel. Chrome controls the actual size, layout and background interaction. Update Chrome if these features are unavailable. On a reported Android device the reader was visible but did not receive touch events, despite the background-interaction request. This is not confirmed fixed; test with the reader and panel on the target device. Other browsers are not used by this preview; it may require signing into ChatGPT in Chrome once on each device. The Chrome browser manages its own login, permissions and session. Readest does not access browser cookies, credentials, chat contents or microphone audio for this panel.
 
@@ -17,15 +17,15 @@ The per-book link is stored locally and is device-bound. Link the same conversat
 ## Device validation
 
 1. Update the existing ChatGPT Beta without uninstalling or changing its package ID.
-2. Open a previously linked book and confirm that Open ChatGPT panel in the AI chooser opens the exact web conversation in a resizable Chrome panel, not an external native ChatGPT project page.
+2. Open a previously linked book and long-press the floating button and confirm that Open ChatGPT panel in the AI chooser opens the exact web conversation in a resizable Chrome panel, not an external native ChatGPT project page.
 3. Test typing and live Voice with Chrome's mic permission. Turn book pages while the panel is visible. Test expanding, resizing, dismissal, and reopening.
 4. On a tablet, test portrait and landscape, including the requested side sheet on wide screens.
-5. Use Edit link in the AI chooser, link a second book to a different private conversation, swap between books, and verify correct chat history and editing.
+5. Long-press the floating button and use Edit link in the AI chooser, link a second book to a different private conversation, swap between books, and verify correct chat history and editing.
 6. Test missing/disabled Chrome, signed-out Chrome, invalid links and permission denial; no generic chat or external app should open silently.
 
 ## Experimental embedded ChatGPT
 
-The same chooser now has **Embedded ChatGPT (experimental)**. It opens the exact saved book conversation in a separate native Android WebView over the reader, without Chrome's partial-tab size restriction. The default remains the existing Chrome panel.
+The same chooser now has **Embedded ChatGPT (experimental)**. It opens the exact saved book conversation in a separate native Android WebView over the reader, without Chrome's partial-tab size restriction. The embedded panel is now the default tap action; Chrome remains available through a long press.
 
 - Sign into the real ChatGPT website if prompted. This uses a persistent, dedicated WebView profile and does not import Chrome or ChatGPT app cookies. Android System WebView must support separate profiles; otherwise the mode fails safely and Chrome remains available.
 - If login returns to the homepage, tap the return-to-linked-chat (↻) toolbar button. This reloads the original private link; confirm that you reached the intended conversation before continuing.
@@ -37,7 +37,7 @@ The same chooser now has **Embedded ChatGPT (experimental)**. It opens the exact
 
 ### Test the embedded mode on your Android device
 
-1. Open the linked book. Select the experiment and allow the Android microphone permission if you want to test voice.
+1. Open the linked book. Tap the floating AI button and allow the Android microphone permission if you want to test voice.
 2. Sign in if prompted, return to the linked conversation, and check its title and previous messages. Send one text message.
 3. Start Voice using the website's own voice control and respond to the separate microphone prompt if it appears.
 4. While talking, turn a page outside the overlay. Resize it smaller than half the display, minimize it, continue speaking, and restore it. Confirm the same conversation remains open.
