@@ -40,12 +40,16 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function renderBook(bookHash: string) {
+function renderBook(
+  bookHash: string,
+  getPageRegion?: () => { x: number; y: number; width: number; height: number } | null,
+) {
   return render(
     <ChatGPTCompanionMenu
       key={bookHash}
       bookHash={bookHash}
       bookTitle={bookHash}
+      getPageRegion={getPageRegion}
       onOpenReadestAI={vi.fn()}
     />,
   );
@@ -318,5 +322,46 @@ it('opens options on a long press without launching ChatGPT on release', async (
   fireEvent.pointerUp(button, { button: 0, pointerId: 1 });
   fireEvent.click(button);
   expect(screen.getByRole('button', { name: 'Gemini Live voice' })).toBeTruthy();
+  expect(mocks.invoke).not.toHaveBeenCalled();
+});
+
+it('prepares the visible page only after an explicit action and keeps the existing linked session', async () => {
+  const region = { x: 8, y: 12, width: 350, height: 720 };
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  const getRegion = vi.fn(() => region);
+  renderBook('first-book', getRegion);
+  fireEvent.click(await shortcut());
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
+  const previous = mocks.invoke.mock.calls[1]![1].payload;
+  await openMenu();
+  expect(getRegion).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Share current page with ChatGPT' }));
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(3));
+  expect(mocks.invoke.mock.calls[2]).toEqual([
+    'plugin:native-bridge|open_external_url',
+    { payload: { ...previous, chatgptEmbedded: 'preparePage', chatgptPageRegion: region } },
+  ]);
+  expect(getRegion).toHaveBeenCalledTimes(1);
+});
+
+it('does not prepare a page without a linked conversation', async () => {
+  const getRegion = vi.fn(() => ({ x: 0, y: 0, width: 300, height: 600 }));
+  renderBook('unlinked', getRegion);
+  await openMenu();
+  const button = screen.getByRole<HTMLButtonElement>('button', {
+    name: 'Share current page with ChatGPT',
+  });
+  expect(button.disabled).toBe(true);
+  fireEvent.click(button);
+  expect(getRegion).not.toHaveBeenCalled();
+  expect(mocks.invoke).not.toHaveBeenCalled();
+});
+
+it('does not prepare a page when the visible reader region is missing', async () => {
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  renderBook('first-book', () => null);
+  await openMenu();
+  fireEvent.click(screen.getByRole('button', { name: 'Share current page with ChatGPT' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not prepare this page');
   expect(mocks.invoke).not.toHaveBeenCalled();
 });

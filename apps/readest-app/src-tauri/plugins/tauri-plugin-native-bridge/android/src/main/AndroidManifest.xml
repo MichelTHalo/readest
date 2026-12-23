@@ -21,6 +21,16 @@
     <uses-permission android:name="com.ichi2.anki.permission.READ_WRITE_DATABASE" />
 
     <application>
+        <!-- Only the temporary book-page attachment directory is exposed. -->
+        <provider
+            android:name="com.readest.native_bridge.ChatGPTPageFileProvider"
+            android:authorities="${applicationId}.chatgpt-pages"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/chatgpt_page_paths" />
+        </provider>
         <!-- Receives the EXTRA_CHOSEN_COMPONENT callback from the
              browser-excluding dictionary chooser so the user's pick is
              remembered and launched directly on subsequent lookups. -->

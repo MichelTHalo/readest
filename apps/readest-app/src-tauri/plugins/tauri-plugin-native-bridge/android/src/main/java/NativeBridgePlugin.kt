@@ -143,6 +143,7 @@ class OpenExternalUrlArgs {
     var chatgptPanel: Boolean? = null
     var chatgptEmbedded: String? = null
     var chatgptSession: String? = null
+    var chatgptPageRegion: CaptureWebviewRegionArgs? = null
 }
 
 @InvokeArg
@@ -1635,6 +1636,29 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                             invoke.reject("Embedded ChatGPT requires a compatible Android System WebView")
                         }
                     }
+                    "preparePage" -> {
+                        val region = args.chatgptPageRegion
+                        if (region == null) {
+                            invoke.reject("Expected the visible book region")
+                            return@runOnUiThread
+                        }
+                        try {
+                            val current = embeddedChatGPT
+                            val destination = if (current != null && current.isOpen &&
+                                current.session == session && current.target == target) current else {
+                                closeEmbeddedChatGPT()
+                                stopLiveAudio(notify = true)
+                                companionVoiceRecognizer?.close()
+                                EmbeddedChatGPTPanel(activity, target, session).also {
+                                    it.show()
+                                    embeddedChatGPT = it
+                                }
+                            }
+                            prepareChatGPTPage(invoke, destination, region)
+                        } catch (_: Exception) {
+                            invoke.reject("Could not prepare the current book page")
+                        }
+                    }
                     else -> invoke.reject("Invalid embedded ChatGPT action")
                 }
             }
@@ -1654,6 +1678,95 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
             invoke.resolve(ret)
         } catch (e: Exception) {
             invoke.reject("Failed to open URL: ${e.message}")
+        }
+    }
+
+    private fun prepareChatGPTPage(invoke: Invoke, destination: EmbeddedChatGPTPanel, region: CaptureWebviewRegionArgs) {
+        val reader = webViewRef
+        if (Build.VERSION.SDK_INT < 26 || reader == null ||
+            !listOf(region.x, region.y, region.width, region.height).all { it.isFinite() } ||
+            region.x < 0 || region.y < 0 || region.width < 16 || region.height < 16) {
+            invoke.reject("No visible book page is available")
+            return
+        }
+        val density = reader.resources.displayMetrics.density
+        val left = (region.x * density).roundToInt().coerceIn(0, reader.width)
+        val top = (region.y * density).roundToInt().coerceIn(0, reader.height)
+        val right = ((region.x + region.width) * density).roundToInt().coerceIn(left, reader.width)
+        val bottom = ((region.y + region.height) * density).roundToInt().coerceIn(top, reader.height)
+        val width = right - left
+        val height = bottom - top
+        if (width < 16 || height < 16) {
+            invoke.reject("Book page is outside the reader")
+            return
+        }
+        val token = destination.beginPageCapture()
+        if (token == null) {
+            invoke.reject("The ChatGPT panel is busy, or the attachment limit was reached")
+            return
+        }
+        val window = activity.window
+        fun fail(message: String) {
+            destination.finishPageCapture(token, null)
+            invoke.reject(message)
+        }
+        afterCaptureFrame(reader, invoke, onFailure = { destination.finishPageCapture(token, null) }) {
+            if (embeddedChatGPT !== destination || !destination.isPageCaptureInProgress(token)) {
+                fail("The book or ChatGPT panel changed")
+                return@afterCaptureFrame
+            }
+            val pos = IntArray(2)
+            reader.getLocationInWindow(pos)
+            val src = Rect(pos[0] + left, pos[1] + top, pos[0] + right, pos[1] + bottom)
+            val scale = minOf(1f, 2200f / maxOf(width, height))
+            val bitmap = try {
+                Bitmap.createBitmap((width * scale).roundToInt().coerceAtLeast(1),
+                    (height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            } catch (_: Exception) {
+                fail("Could not allocate a page image")
+                return@afterCaptureFrame
+            }
+            try {
+                PixelCopy.request(window, src, bitmap, { status ->
+                    if (status != PixelCopy.SUCCESS) {
+                        bitmap.recycle()
+                        fail("Could not capture the book page")
+                    } else if (!destination.isPageCaptureInProgress(token)) {
+                        bitmap.recycle()
+                        fail("Book or ChatGPT panel changed")
+                    } else {
+                        pluginScope.launch {
+                            var file: File? = null
+                            var retained = false
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    val directory = File(activity.cacheDir, "chatgpt-page-attachments")
+                                    if (!directory.isDirectory && !directory.mkdirs()) throw IOException("No attachment directory")
+                                    val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+                                    directory.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }
+                                        ?.forEach { it.delete() }
+                                    val output = File.createTempFile("book-page-", ".jpg", directory)
+                                    file = output
+                                    output.outputStream().use {
+                                        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it)) throw IOException("JPEG encode failed")
+                                    }
+                                }
+                                retained = destination.finishPageCapture(token, file)
+                                if (retained) invoke.resolve(JSObject().put("success", true))
+                                else invoke.reject("Book or ChatGPT panel changed")
+                            } catch (_: Exception) {
+                                fail("Could not prepare the page image")
+                            } finally {
+                                bitmap.recycle()
+                                if (!retained) file?.delete()
+                            }
+                        }
+                    }
+                }, Handler(Looper.getMainLooper()))
+            } catch (_: Exception) {
+                bitmap.recycle()
+                fail("Could not capture the visible book page")
+            }
         }
     }
 
@@ -2733,8 +2846,11 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     /** DOM RAF completion does not mean WebView has submitted its new pixels
      * to the activity surface. In particular a returning sheet must not copy
      * the old page just after its covering canvas becomes hidden. */
-    private fun afterCaptureFrame(webView: WebView, invoke: Invoke, capture: () -> Unit) {
+    private fun afterCaptureFrame(
+        webView: WebView, invoke: Invoke, onFailure: () -> Unit = {}, capture: () -> Unit,
+    ) {
         if (!webView.isAttachedToWindow || activity.isFinishing || activity.isDestroyed) {
+            onFailure()
             invoke.reject("WebView not available")
             return
         }
@@ -2743,6 +2859,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         val timeout = Runnable {
             if (pending) {
                 pending = false
+                onFailure()
                 invoke.reject("WebView capture frame did not commit")
             }
         }
@@ -2751,6 +2868,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                 pending = false
                 handler.removeCallbacks(timeout)
                 if (!webView.isAttachedToWindow || activity.isFinishing || activity.isDestroyed) {
+                    onFailure()
                     invoke.reject("WebView not available")
                 } else {
                     capture()
@@ -2758,21 +2876,30 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
             }
         }
         handler.postDelayed(timeout, 2000)
-        webView.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
-            override fun onComplete(requestId: Long) {
-                if (!pending) return
-                if (Build.VERSION.SDK_INT >= 29 && webView.isHardwareAccelerated) {
-                    webView.viewTreeObserver.registerFrameCommitCallback {
-                        webView.post { committed() }
+        try {
+            webView.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    if (!pending) return
+                    if (Build.VERSION.SDK_INT >= 29 && webView.isHardwareAccelerated) {
+                        webView.viewTreeObserver.registerFrameCommitCallback {
+                            webView.post { committed() }
+                        }
+                    } else {
+                        // Older Android lacks frame-commit callbacks. Wait until
+                        // a draw after visual readiness has traversed the view.
+                        webView.postOnAnimation { webView.postOnAnimation { committed() } }
                     }
-                } else {
-                    // Older Android lacks frame-commit callbacks. Wait until
-                    // a draw after visual readiness has traversed the view.
-                    webView.postOnAnimation { webView.postOnAnimation { committed() } }
+                    webView.invalidate()
                 }
-                webView.invalidate()
+            })
+        } catch (_: Exception) {
+            if (pending) {
+                pending = false
+                handler.removeCallbacks(timeout)
+                onFailure()
+                invoke.reject("WebView capture frame unavailable")
             }
-        })
+        }
     }
 
     @Command

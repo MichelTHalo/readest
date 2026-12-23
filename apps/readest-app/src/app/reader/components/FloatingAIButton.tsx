@@ -43,6 +43,17 @@ export default function FloatingAIButton() {
         key={book.hash}
         bookHash={book.hash}
         bookTitle={book.title}
+        getPageRegion={() => {
+          const reader = document.getElementById(`foliate-view-${activeBookKey}`);
+          if (!reader?.isConnected) return null;
+          const rect = reader.getBoundingClientRect();
+          const x = Math.max(0, rect.left);
+          const y = Math.max(0, rect.top);
+          const right = Math.min(window.innerWidth, rect.right);
+          const bottom = Math.min(window.innerHeight, rect.bottom);
+          if (right - x < 16 || bottom - y < 16) return null;
+          return { x, y, width: right - x, height: bottom - y };
+        }}
         getReadingContext={() => {
           const progress = getBookProgress(activeBookKey);
           const excerpt = progress?.range?.toString().trim().slice(0, 4000);

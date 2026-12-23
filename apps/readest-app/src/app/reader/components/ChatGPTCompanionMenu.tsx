@@ -1,7 +1,16 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { Link2, MessageCircle, Mic, PanelTop, Settings2, Sparkles, X } from 'lucide-react';
+import {
+  ImagePlus,
+  Link2,
+  MessageCircle,
+  Mic,
+  PanelTop,
+  Settings2,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '@/hooks/useTranslation';
 import { clearSecureItem, getSecureItem, setSecureItem } from '@/utils/bridge';
@@ -16,6 +25,7 @@ type Props = {
   bookHash: string;
   bookTitle: string;
   getReadingContext?: () => ReadingContext;
+  getPageRegion?: () => { x: number; y: number; width: number; height: number } | null;
   onOpenReadestAI: () => void;
   onOpenReadestVoice?: () => void;
 };
@@ -27,6 +37,7 @@ export default function ChatGPTCompanionMenu({
   bookHash,
   bookTitle,
   getReadingContext,
+  getPageRegion,
   onOpenReadestAI,
   onOpenReadestVoice,
 }: Props) {
@@ -40,6 +51,7 @@ export default function ChatGPTCompanionMenu({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [captureHidden, setCaptureHidden] = useState(false);
   const [error, setError] = useState('');
   const [geminiMode, setGeminiMode] = useState<GeminiMode | null>(null);
   const embeddedLink = useRef<string | null>(null);
@@ -120,6 +132,52 @@ export default function ChatGPTCompanionMenu({
       }
     } finally {
       if (mounted.current) setBusy(false);
+    }
+  };
+
+  const shareCurrentPage = async () => {
+    const url = link && normalizeChatGPTConversationLink(link);
+    if (!url || busy || !getPageRegion) return;
+    setBusy(true);
+    setError('');
+    setOpen(false);
+    setCaptureHidden(true);
+    try {
+      // Hide the reader's companion button and menu before the native
+      // window capture. The native side also hides the embedded overlay.
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      if (!mounted.current) return;
+      const region = getPageRegion();
+      if (!region || region.width < 16 || region.height < 16) {
+        throw new Error('Reader page is not visible');
+      }
+      embeddedLink.current = url;
+      const result = await invoke<{ success: boolean }>('plugin:native-bridge|open_external_url', {
+        payload: {
+          url,
+          chatgptEmbedded: 'preparePage',
+          chatgptSession: menuId,
+          chatgptPageRegion: region,
+        },
+      });
+      if (!result.success) throw new Error('Could not prepare page');
+      if (!mounted.current) {
+        void invoke('plugin:native-bridge|open_external_url', {
+          payload: { url, chatgptEmbedded: 'close', chatgptSession: menuId },
+        }).catch(() => {});
+      }
+    } catch {
+      if (mounted.current) {
+        setOpen(true);
+        setError(_('Could not prepare this page. Open a book and try again.'));
+      }
+    } finally {
+      if (mounted.current) {
+        setCaptureHidden(false);
+        setBusy(false);
+      }
     }
   };
 
@@ -258,7 +316,10 @@ export default function ChatGPTCompanionMenu({
   return (
     <div
       className='fixed end-5 z-[35] flex flex-col items-end gap-2'
-      style={{ bottom: 'calc(5.25rem + env(safe-area-inset-bottom, 0px))' }}
+      style={{
+        bottom: 'calc(5.25rem + env(safe-area-inset-bottom, 0px))',
+        visibility: captureHidden ? 'hidden' : undefined,
+      }}
     >
       {open && (
         <section
@@ -419,6 +480,17 @@ export default function ChatGPTCompanionMenu({
                 <PanelTop aria-hidden='true' className='size-5' />{' '}
                 {_('Embedded ChatGPT (experimental)')}
               </button>
+              {getPageRegion && (
+                <button
+                  type='button'
+                  className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
+                  disabled={!link || busy || !loaded}
+                  onClick={() => void shareCurrentPage()}
+                >
+                  <ImagePlus aria-hidden='true' className='size-5' />
+                  {_('Share current page with ChatGPT')}
+                </button>
+              )}
               <div className='border-base-300 flex flex-wrap gap-1 border-t pt-1'>
                 <button
                   type='button'

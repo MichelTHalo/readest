@@ -1015,6 +1015,7 @@ pub fn run() {
                                         chatgpt_panel: None,
                                         chatgpt_embedded: None,
                                         chatgpt_session: None,
+                                        chatgpt_page_region: None,
                                     })
                                 {
                                     Ok(result) => println!("Result: {:?}", result),

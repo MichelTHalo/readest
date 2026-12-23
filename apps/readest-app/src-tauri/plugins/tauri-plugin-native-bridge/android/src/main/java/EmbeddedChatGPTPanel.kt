@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
@@ -37,6 +38,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.view.animation.LinearInterpolator
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -54,6 +56,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
@@ -108,6 +111,12 @@ internal class EmbeddedChatGPTPanel(
     private var stopMicWatch: (() -> Unit)? = null
     private var micWaveAnimator: ValueAnimator? = null
     private var micWavePhase = 0f
+    private var pageCaptureGeneration = 0L
+    private var pageCapturePending: Long? = null
+    private var stagedPage: File? = null
+    private val attachedPages = mutableListOf<File>()
+    private var pageChooser: ValueCallback<Array<Uri>>? = null
+    private var pagePreview: AlertDialog? = null
     private var micProbe: String? = null
     private var micProbePromptSeen = false
     private var micProbeDeadline = 0L
@@ -178,6 +187,17 @@ internal class EmbeddedChatGPTPanel(
             }
             web.webChromeClient = object : WebChromeClient() {
                 override fun onPermissionRequest(request: PermissionRequest) = askForMicrophone(request)
+
+                override fun onShowFileChooser(
+                    view: WebView, callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams,
+                ): Boolean {
+                    // Never launch a general-purpose device file picker from
+                    // an untrusted webpage. Only the expressly staged page
+                    // can be selected through this browser.
+                    if (view !== web) return false
+                    showPageAttachment(callback, params)
+                    return true
+                }
 
                 override fun onPermissionRequestCanceled(request: PermissionRequest) {
                     if (micRequest === request) {
@@ -424,6 +444,128 @@ internal class EmbeddedChatGPTPanel(
         sizePanel()
     }
 
+    fun beginPageCapture(): Long? {
+        if (!open || !foreground || pageCapturePending != null || pageChooser != null ||
+            micRequest != null || attachedPages.size >= 20) return null
+        // A newly requested capture must never fall back to an older page.
+        stagedPage?.delete()
+        stagedPage = null
+        val token = ++pageCaptureGeneration
+        pageCapturePending = token
+        // Keep the actual WebView attached and its voice session untouched,
+        // but exclude every pixel of the native ChatGPT overlay from the image.
+        panel.alpha = 0f
+        return token
+    }
+
+    fun isPageCaptureInProgress(token: Long): Boolean =
+        open && foreground && pageCapturePending == token
+
+    fun finishPageCapture(token: Long, file: File?): Boolean {
+        if (pageCapturePending != token) {
+            file?.delete()
+            return false
+        }
+        pageCapturePending = null
+        if (!open || !foreground) {
+            file?.delete()
+            if (open) panel.alpha = 1f
+            return false
+        }
+        panel.alpha = 1f
+        if (file == null) return false
+        stagedPage?.delete()
+        stagedPage = file
+        restore()
+        toast("Page ready. In the linked chat, tap +, then add or upload a file to preview it.")
+        return true
+    }
+
+    private fun isLinkedConversationVisible(): Boolean {
+        if (!open || !foreground || minimized || pageCapturePending != null) return false
+        return runCatching {
+            val current = URI(web.url ?: "")
+            val canonical = if (current.scheme == "https" && current.host == "chatgpt.com" &&
+                current.rawUserInfo == null && current.port == -1) {
+                ChatGPTPanelTarget.parse("https://chatgpt.com" + current.rawPath)
+            } else null
+            // A project conversation can be redirected to the ordinary /c/
+            // route; both must still identify the same exact conversation UUID.
+            canonical != null && canonical.path.trimEnd('/').substringAfterLast('/') ==
+                target.path.trimEnd('/').substringAfterLast('/')
+        }.getOrDefault(false)
+    }
+
+    private fun showPageAttachment(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams) {
+        val file = stagedPage
+        val accepted = (params.acceptTypes ?: emptyArray()).flatMap { it.split(',') }.map { it.trim().lowercase() }
+        val acceptsJpeg = accepted.isEmpty() || accepted.any {
+            it in setOf("", "*/*", "image/*", "image/jpeg", "image/jpg", ".jpg", ".jpeg")
+        }
+        if (file == null || !file.isFile || !isLinkedConversationVisible() || !acceptsJpeg ||
+            params.isCaptureEnabled || params.mode !in setOf(WebChromeClient.FileChooserParams.MODE_OPEN,
+                WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) || pageChooser != null) {
+            callback.onReceiveValue(null)
+            if (open && foreground) toast("Prepare a page in Readest and open its linked conversation before adding an image.")
+            return
+        }
+        val preview = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = 2 })
+        if (preview == null) {
+            callback.onReceiveValue(null)
+            toast("Could not preview the page. Capture it again.")
+            return
+        }
+        val image = ImageView(activity).apply {
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageBitmap(preview)
+        }
+        val content = FrameLayout(activity).apply {
+            setPadding(dp(16), 0, dp(16), 0)
+            addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(270)))
+        }
+        pageChooser = callback
+        fun answer(attach: Boolean) {
+            if (pageChooser !== callback) return
+            pageChooser = null
+            if (attach && stagedPage === file && isLinkedConversationVisible()) {
+                val uri = runCatching { FileProvider.getUriForFile(activity,
+                    "${activity.packageName}.chatgpt-pages", file) }.getOrNull()
+                if (uri != null) {
+                    stagedPage = null
+                    attachedPages.add(file)
+                    callback.onReceiveValue(arrayOf(uri))
+                    return
+                }
+                toast("Could not attach this page. Try preparing it again.")
+            }
+            callback.onReceiveValue(null)
+        }
+        pagePreview = AlertDialog.Builder(activity)
+            .setTitle("Attach this book page?")
+            .setMessage("Check the image before giving this page to the linked ChatGPT conversation.")
+            .setView(content)
+            .setPositiveButton("Attach page") { _, _ -> answer(true) }
+            .setNegativeButton("Cancel") { _, _ -> answer(false) }
+            .setOnCancelListener { answer(false) }
+            .create()
+        pagePreview?.setOnDismissListener {
+            answer(false)
+            image.setImageDrawable(null)
+            preview.recycle()
+            pagePreview = null
+        }
+        pagePreview?.show()
+    }
+
+    private fun cancelPageChooser() {
+        val pending = pageChooser
+        pageChooser = null
+        runCatching { pending?.onReceiveValue(null) }
+        pagePreview?.dismiss()
+        pagePreview = null
+    }
+
     private fun updatePanelTitle() {
         if (!::title.isInitialized) return
         val showActive = minimized && micActive
@@ -576,6 +718,8 @@ internal class EmbeddedChatGPTPanel(
     // of relying on WebView.onPause() to stop media capture.
     fun onHostStopped(): Boolean {
         stopMicIndicator()
+        cancelPageChooser()
+        pageCapturePending?.let { finishPageCapture(it, null) }
         if (!open || microphoneGranted) return false
         foreground = false
         micProbe = null
@@ -798,6 +942,12 @@ internal class EmbeddedChatGPTPanel(
         disposed = true
         open = false
         stopMicIndicator()
+        cancelPageChooser()
+        pageCapturePending = null
+        stagedPage?.delete()
+        stagedPage = null
+        attachedPages.forEach { it.delete() }
+        attachedPages.clear()
         micProbe = null
         root.removeOnLayoutChangeListener(layoutListener)
         micRequest?.deny()

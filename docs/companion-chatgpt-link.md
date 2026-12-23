@@ -49,3 +49,15 @@ The same chooser now has **Embedded ChatGPT (experimental)**. It opens the exact
 ### Microphone diagnostic
 
 If Voice says microphone access is unavailable even with Android permission granted, close any active voice session and open the three-dot menu in the embedded panel toolbar, choose **Test microphone**, then confirm **Test**. This should request site microphone access if needed and tell you if the WebView can start a microphone stream. If the diagnostic succeeds, retry the website Voice control without closing the panel. Share only the diagnostic result if it fails, never account credentials. The manifest includes normal Android audio-settings access needed for WebRTC routing.
+
+## Share the visible book page (experimental)
+
+1. Open the linked book, minimize ChatGPT if it is open, and long-press the floating AI button.
+2. Choose **Share current page with ChatGPT**. Readest hides its companion button and the native ChatGPT overlay briefly, captures the visible reader area, and restores the linked ChatGPT panel. This feature requires Android 8 or newer.
+3. In the linked conversation, use the website's plus button and select the option to add/upload a file. The isolated browser offers only the prepared JPEG, not arbitrary files from the device. If ChatGPT redirects to another page, use Return to linked conversation first.
+4. Inspect the page preview and choose Attach page (or Cancel). Only after that choice is a content URI for this specific image provided to the website. Complete the message using ChatGPT's own controls. Keep the panel open while the upload completes.
+5. If the website's live Voice view has no file button, end Voice, attach and send the page in text mode in the same linked conversation, then restart Voice.
+
+The captured image is stored temporarily in a narrowly scoped private cache directory. It is never sent automatically, never uploaded by Readest, and never attached to a different conversation. Close the panel to clear staged and delivered files. Up to 20 images can be attached during one panel lifetime; reopen the panel for a new batch. The preview is important: if other reader controls are visible, they may appear in the image. No automatic page tracking or live screen sharing is implied by this experiment.
+
+Device validation: test a text PDF, a scanned PDF and an EPUB; inspect the attachment preview for the current page and missing overlay; cancel once and retry; change books and verify the old page cannot attach; verify the image arrives in the correct linked chat. Confirm live audio is not restarted by preparing a page.
