@@ -3,6 +3,7 @@ package com.readest.native_bridge
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,9 +19,15 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
+import android.os.Build
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -42,6 +49,7 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -90,6 +98,9 @@ internal class EmbeddedChatGPTPanel(
     private var disposed = false
     private var foreground = true
     private var microphoneGranted = false
+    private var micActive = false
+    private var micWatchGeneration = 0L
+    private var stopMicWatch: (() -> Unit)? = null
     private var micProbe: String? = null
     private var micProbePromptSeen = false
     private var micProbeDeadline = 0L
@@ -235,6 +246,7 @@ internal class EmbeddedChatGPTPanel(
                     (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
                         .hideSoftInputFromWindow(web.windowToken, 0)
                     sizePanel()
+                    startMicIndicator()
                 }
             }
             expand = button(Control.EXPAND, "Expand panel") {
@@ -391,7 +403,7 @@ internal class EmbeddedChatGPTPanel(
         title.setPadding(if (minimized) dp(14) else 0, 0, 0, 0)
         title.isClickable = minimized
         title.isFocusable = minimized
-        title.contentDescription = if (minimized) "Restore ChatGPT" else null
+        updatePanelTitle()
         minimize.setImageDrawable(icon(if (minimized) Control.RESTORE else Control.MINIMIZE))
         minimize.contentDescription = if (minimized) "Restore ChatGPT" else "Minimize without closing"
         expand.setImageDrawable(icon(if (expanded && !minimized) Control.COMPACT else Control.EXPAND))
@@ -401,13 +413,108 @@ internal class EmbeddedChatGPTPanel(
     fun restore() {
         if (!open) return
         minimized = false
+        stopMicIndicator()
         sizePanel()
+    }
+
+    private fun updatePanelTitle() {
+        if (!::title.isInitialized) return
+        val showActive = minimized && micActive
+        title.maxLines = if (showActive) 2 else 1
+        if (showActive) {
+            val label = SpannableString("ChatGPT\n● Mic active")
+            val statusStart = "ChatGPT\n".length
+            label.setSpan(
+                ForegroundColorSpan(if (dark) Color.rgb(118, 231, 164) else Color.rgb(20, 117, 65)),
+                statusStart, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            label.setSpan(RelativeSizeSpan(.75f), statusStart, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            title.text = label
+            title.contentDescription = "ChatGPT, microphone active. Restore panel."
+        } else {
+            title.text = "ChatGPT"
+            title.contentDescription = if (minimized) "Restore ChatGPT" else null
+        }
+    }
+
+    private fun setMicActive(active: Boolean) {
+        if (micActive == active) return
+        micActive = active
+        updatePanelTitle()
+    }
+
+    private fun startMicIndicator() {
+        stopMicIndicator()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !open || !foreground ||
+            !minimized || !microphoneGranted) return
+        val generation = micWatchGeneration
+        stopMicWatch = observeOwnMicrophone { active ->
+            if (generation == micWatchGeneration && open && foreground && minimized) {
+                setMicActive(active)
+            }
+        }
+    }
+
+    private fun stopMicIndicator() {
+        // Invalidate any platform callback that was queued before stopping.
+        micWatchGeneration++
+        stopMicWatch?.invoke()
+        stopMicWatch = null
+        setMicActive(false)
+    }
+
+    /**
+     * Use Android's own recording AppOp, not site UI, audio samples or the
+     * permission grant. Without WATCH_APPOPS this observer is restricted to
+     * our own UID; the package and operation are checked again in the callback.
+     * This indicates microphone use, not a specific ChatGPT voice/session mode.
+     */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun observeOwnMicrophone(update: (Boolean) -> Unit): (() -> Unit)? {
+        val ops = activity.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return null
+        val uid = Process.myUid()
+        val pkg = activity.packageName
+        val op = AppOpsManager.OPSTR_RECORD_AUDIO
+        fun current(): Boolean? = runCatching { ops.isOpActive(op, uid, pkg) }.getOrNull()
+        val listener = AppOpsManager.OnOpActiveChangedListener { changedOp, changedUid, changedPackage, active ->
+            if (changedOp == op && changedUid == uid && changedPackage == pkg) {
+                update(current() ?: active)
+            }
+        }
+        return try {
+            ops.startWatchingActive(arrayOf(op), activity.mainExecutor, listener)
+            // Read the current state as well, since voice may already be
+            // running by the time the panel is minimized.
+            update(current() ?: false)
+            val stop: () -> Unit = {
+                runCatching { ops.stopWatchingActive(listener) }
+                Unit
+            }
+            stop
+        } catch (_: Exception) {
+            // No privileged permissions or hidden APIs. If this device won't
+            // register the listener, poll only its own active-op state while
+            // minimized, and cancel immediately on restore or close.
+            runCatching { ops.stopWatchingActive(listener) }
+            if (current() == null) return null
+            val poll = object : Runnable {
+                override fun run() {
+                    if (!open || !foreground || !minimized) return
+                    update(current() ?: false)
+                    panel.postDelayed(this, 1000L)
+                }
+            }
+            poll.run()
+            val stop: () -> Unit = { panel.removeCallbacks(poll); Unit }
+            stop
+        }
     }
 
     // Keep the same login page when the user briefly opens their mail app.
     // If this WebView has ever received microphone access, destroy it instead
     // of relying on WebView.onPause() to stop media capture.
     fun onHostStopped(): Boolean {
+        stopMicIndicator()
         if (!open || microphoneGranted) return false
         foreground = false
         micProbe = null
@@ -423,6 +530,7 @@ internal class EmbeddedChatGPTPanel(
         if (!open || foreground) return
         foreground = true
         web.onResume()
+        if (minimized) startMicIndicator()
     }
 
     private fun blocked(uri: Uri): Boolean {
@@ -628,6 +736,7 @@ internal class EmbeddedChatGPTPanel(
         if (disposed) return
         disposed = true
         open = false
+        stopMicIndicator()
         micProbe = null
         root.removeOnLayoutChangeListener(layoutListener)
         micRequest?.deny()
