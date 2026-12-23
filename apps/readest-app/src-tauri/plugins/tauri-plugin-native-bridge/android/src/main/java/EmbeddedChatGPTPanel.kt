@@ -6,11 +6,21 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -26,7 +36,10 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -34,6 +47,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.io.File
 import java.net.URI
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -52,9 +66,20 @@ internal class EmbeddedChatGPTPanel(
     private val panel = FrameLayout(activity)
     private val bar = LinearLayout(activity)
     private lateinit var web: WebView
-    private lateinit var minimize: TextView
-    private lateinit var expand: TextView
-    private lateinit var micButton: TextView
+    private lateinit var grip: ImageButton
+    private lateinit var title: TextView
+    private lateinit var minimize: ImageButton
+    private lateinit var expand: ImageButton
+    private lateinit var more: ImageButton
+    private lateinit var panelShape: GradientDrawable
+    private val dark = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    private val surface = if (dark) Color.rgb(33, 35, 39) else Color.rgb(250, 250, 251)
+    private val ink = if (dark) Color.rgb(241, 242, 244) else Color.rgb(35, 38, 43)
+    private val outline = if (dark) Color.rgb(68, 71, 76) else Color.rgb(220, 222, 226)
+    // This fixed, app-private marker is excluded from Android backup. It contains
+    // no credentials or audio and is scoped to audio capture on chatgpt.com only.
+    private val rememberedMicrophone = File(activity.noBackupFilesDir, "embedded-chatgpt-mic-https-chatgpt-com-v1")
     private var micRequest: PermissionRequest? = null
     private var micDialog: AlertDialog? = null
     private var minimized = false
@@ -145,14 +170,15 @@ internal class EmbeddedChatGPTPanel(
                 }
             }
 
-            panel.background = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.rgb(215, 215, 215))
+            panelShape = GradientDrawable().apply {
+                setColor(surface)
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), outline)
             }
+            panel.background = panelShape
             panel.clipToOutline = true
             panel.clipChildren = true
-            panel.elevation = dp(12).toFloat()
+            panel.elevation = dp(9).toFloat()
             panel.isClickable = true
 
             val webParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320))
@@ -161,8 +187,8 @@ internal class EmbeddedChatGPTPanel(
 
             bar.orientation = LinearLayout.HORIZONTAL
             bar.gravity = Gravity.CENTER_VERTICAL
-            bar.setBackgroundColor(Color.rgb(246, 247, 248))
-            val grip = button("↖", "Drag to resize panel") {}
+            bar.setBackgroundColor(surface)
+            grip = button(Control.RESIZE, "Drag to resize panel") {}
             grip.setOnTouchListener(object : View.OnTouchListener {
                 private var x = 0f
                 private var y = 0f
@@ -188,17 +214,21 @@ internal class EmbeddedChatGPTPanel(
                     return true
                 }
             })
-            val title = TextView(activity).apply {
+            title = TextView(activity).apply {
                 text = "ChatGPT"
-                textSize = 13f
-                setTextColor(Color.rgb(31, 33, 36))
+                textSize = 14f
+                setTextColor(ink)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setOnClickListener { if (minimized) restore() }
+                isClickable = false
             }
             bar.addView(title, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
                 gravity = Gravity.CENTER_VERTICAL
             })
             title.gravity = Gravity.CENTER_VERTICAL
-            minimize = button("−", "Minimize without closing") {
+            minimize = button(Control.MINIMIZE, "Minimize without closing") {
                 if (minimized) restore() else {
                     minimized = true
                     web.clearFocus()
@@ -207,20 +237,15 @@ internal class EmbeddedChatGPTPanel(
                     sizePanel()
                 }
             }
-            expand = button("□", "Expand panel") {
+            expand = button(Control.EXPAND, "Expand panel") {
                 minimized = false
                 expanded = !expanded
                 customWidth = null
                 customHeight = null
                 sizePanel()
             }
-            micButton = button("Mic", "Test microphone access") { confirmMicrophoneProbe() }
-            micButton.textSize = 13f
-            button("↻", "Return to linked conversation") {
-                micProbe = null
-                web.loadUrl(target.toString())
-            }
-            button("×", "Close embedded ChatGPT") { close() }
+            more = button(Control.MORE, "ChatGPT panel options") { showPanelOptions() }
+            button(Control.CLOSE, "Close embedded ChatGPT") { close() }
             panel.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
 
             root.addView(panel, FrameLayout.LayoutParams(dp(300), dp(300), Gravity.BOTTOM or Gravity.RIGHT))
@@ -234,17 +259,99 @@ internal class EmbeddedChatGPTPanel(
         }
     }
 
-    private fun button(symbol: String, description: String, click: () -> Unit): TextView {
-        return TextView(activity).apply {
-            text = symbol
-            textSize = 23f
-            setTextColor(Color.rgb(31, 33, 36))
-            gravity = Gravity.CENTER
+    private enum class Control { RESIZE, MINIMIZE, RESTORE, EXPAND, COMPACT, MORE, CLOSE }
+
+    private fun icon(control: Control): Drawable = object : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ink
+            strokeWidth = 1.8f
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        override fun getIntrinsicWidth() = dp(20)
+        override fun getIntrinsicHeight() = dp(20)
+        override fun draw(canvas: Canvas) {
+            val saved = canvas.save()
+            canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+            canvas.scale(bounds.width() / 24f, bounds.height() / 24f)
+            fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
+                canvas.drawLine(x1, y1, x2, y2, paint)
+            when (control) {
+                Control.RESIZE -> {
+                    line(5f, 5f, 19f, 19f)
+                    line(5f, 5f, 12f, 5f)
+                    line(5f, 5f, 5f, 12f)
+                    line(19f, 19f, 12f, 19f)
+                    line(19f, 19f, 19f, 12f)
+                }
+                Control.MINIMIZE -> line(6f, 12f, 18f, 12f)
+                Control.RESTORE -> {
+                    line(6f, 15f, 12f, 9f)
+                    line(12f, 9f, 18f, 15f)
+                }
+                Control.EXPAND -> canvas.drawRoundRect(5f, 5f, 19f, 19f, 2f, 2f, paint)
+                Control.COMPACT -> {
+                    canvas.drawRoundRect(4f, 4f, 20f, 20f, 2f, 2f, paint)
+                    canvas.drawRoundRect(10f, 10f, 17f, 17f, 1f, 1f, paint)
+                }
+                Control.MORE -> {
+                    paint.style = Paint.Style.FILL
+                    for (x in listOf(5f, 12f, 19f)) canvas.drawCircle(x, 12f, 1.6f, paint)
+                    paint.style = Paint.Style.STROKE
+                }
+                Control.CLOSE -> {
+                    line(6f, 6f, 18f, 18f)
+                    line(6f, 18f, 18f, 6f)
+                }
+            }
+            canvas.restoreToCount(saved)
+        }
+        override fun setAlpha(alpha: Int) { paint.alpha = alpha; invalidateSelf() }
+        override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter; invalidateSelf() }
+        @Suppress("DEPRECATION")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+
+    private fun button(control: Control, description: String, click: () -> Unit): ImageButton {
+        return ImageButton(activity).apply {
+            setImageDrawable(icon(control))
+            scaleType = ImageView.ScaleType.CENTER
+            setPadding(0, 0, 0, 0)
+            background = RippleDrawable(
+                ColorStateList.valueOf(if (dark) 0x33FFFFFF else 0x22000000),
+                null,
+                GradientDrawable().apply {
+                    setColor(Color.WHITE)
+                    cornerRadius = dp(20).toFloat()
+                },
+            )
             contentDescription = description
             isFocusable = true
             setOnClickListener { click() }
             bar.addView(this, LinearLayout.LayoutParams(dp(40), dp(48)))
         }
+    }
+
+    private fun showPanelOptions() {
+        if (!open || !foreground || minimized) return
+        val menu = PopupMenu(activity, more)
+        menu.menu.add(0, 1, 0, "Return to linked conversation")
+        menu.menu.add(0, 2, 1, "Test microphone")
+        menu.menu.add(0, 3, 2, if (hasRememberedMicrophone()) "Microphone: remembered" else "Microphone: ask each time")
+        menu.setOnMenuItemClickListener { item ->
+            if (!open || !foreground || minimized) return@setOnMenuItemClickListener false
+            when (item.itemId) {
+                1 -> {
+                    micProbe = null
+                    web.loadUrl(target.toString())
+                }
+                2 -> confirmMicrophoneProbe()
+                3 -> showMicrophonePreference()
+            }
+            true
+        }
+        menu.show()
     }
 
     private fun sizePanel() {
@@ -259,27 +366,36 @@ internal class EmbeddedChatGPTPanel(
             .coerceIn(dp(240).coerceAtMost(availableW), availableW)
         val normalHeight = (customHeight ?: if (expanded) availableH else (availableH * .43).roundToInt())
             .coerceIn(dp(160).coerceAtMost(availableH), availableH)
-        val width = if (minimized) dp(250).coerceAtMost(availableW) else normalWidth
+        val width = if (minimized) dp(166).coerceAtMost(availableW) else normalWidth
         val height = if (minimized) dp(48).coerceAtMost(availableH) else normalHeight
+        panelShape.cornerRadius = dp(if (minimized) 24 else 22).toFloat()
+        panel.invalidateOutline()
         panel.layoutParams = FrameLayout.LayoutParams(width, height, Gravity.BOTTOM or Gravity.RIGHT).apply {
             rightMargin = right
             bottomMargin = bottom
         }
-        // The actual WebView stays attached, loaded and measured when minimized.
-        // Clipping it to the toolbar avoids a reload and leaves the book usable.
+        // Preserve the full browser viewport (both width and height) when
+        // minimized, so the tiny capsule doesn't reflow the live conversation.
+        // It remains attached and clipped behind the toolbar.
         if (!minimized) {
             web.layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
+                normalWidth,
                 (normalHeight - dp(48)).coerceAtLeast(1)
             ).apply { topMargin = dp(48) }
         }
         web.importantForAccessibility = if (minimized)
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-        minimize.text = if (minimized) "+" else "−"
+        grip.visibility = if (minimized) View.GONE else View.VISIBLE
+        expand.visibility = if (minimized) View.GONE else View.VISIBLE
+        more.visibility = if (minimized) View.GONE else View.VISIBLE
+        title.setPadding(if (minimized) dp(14) else 0, 0, 0, 0)
+        title.isClickable = minimized
+        title.isFocusable = minimized
+        title.contentDescription = if (minimized) "Restore ChatGPT" else null
+        minimize.setImageDrawable(icon(if (minimized) Control.RESTORE else Control.MINIMIZE))
         minimize.contentDescription = if (minimized) "Restore ChatGPT" else "Minimize without closing"
-        expand.text = if (expanded && !minimized) "▣" else "□"
+        expand.setImageDrawable(icon(if (expanded && !minimized) Control.COMPACT else Control.EXPAND))
         expand.contentDescription = if (expanded && !minimized) "Compact panel" else "Expand panel"
-        micButton.visibility = if (minimized) View.GONE else View.VISIBLE
     }
 
     fun restore() {
@@ -322,8 +438,32 @@ internal class EmbeddedChatGPTPanel(
     }
 
     private fun chatGPTOrigin(uri: Uri): Boolean =
-        uri.scheme == "https" && uri.host == "chatgpt.com" &&
-            uri.userInfo == null && (uri.port == -1 || uri.port == 443)
+        EmbeddedChatGPTMicrophonePolicy.isChatGPTUri(uri.toString())
+
+    private fun hasRememberedMicrophone(): Boolean =
+        EmbeddedChatGPTMicrophonePolicy.isRemembered(rememberedMicrophone)
+
+    private fun rememberMicrophone(): Boolean =
+        EmbeddedChatGPTMicrophonePolicy.remember(rememberedMicrophone)
+
+    private fun showMicrophonePreference() {
+        if (!open || !foreground || minimized) return
+        val dialog = AlertDialog.Builder(activity).setTitle("ChatGPT microphone permission")
+        if (hasRememberedMicrophone()) {
+            dialog.setMessage("You chose to remember microphone access for chatgpt.com. It only applies when the visible embedded panel requests audio and Android allows the microphone. Forgetting this permission closes the panel to stop any active capture.")
+                .setPositiveButton("Forget and close") { _, _ ->
+                    val forgotten = EmbeddedChatGPTMicrophonePolicy.forget(rememberedMicrophone)
+                    close()
+                    toast(if (forgotten) "Microphone permission forgotten. Reopen ChatGPT to grant it again."
+                        else "Could not forget the microphone permission. You can revoke Readest microphone access in Android Settings.")
+                }
+                .setNegativeButton("Keep", null)
+        } else {
+            dialog.setMessage("ChatGPT will ask for microphone access when needed. Choose Always allow on that prompt to remember your choice. You can also use the microphone test.")
+                .setPositiveButton("OK", null)
+        }
+        dialog.show()
+    }
 
     private fun confirmMicrophoneProbe() {
         if (!open || !foreground || minimized || micProbe != null || micRequest != null) return
@@ -431,38 +571,51 @@ internal class EmbeddedChatGPTPanel(
             .show()
     }
 
+    private fun microphoneDenial(request: PermissionRequest): String? =
+        EmbeddedChatGPTMicrophonePolicy.denial(
+            open, foreground, minimized,
+            request.origin.toString(), if (open && foreground && !minimized) web.url ?: "" else "",
+            request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)),
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+        )
+
+    private fun grantMicrophone(request: PermissionRequest) {
+        // Both a saved grant and a fresh consent must pass the same live checks.
+        // Never grant camera, protected media or arbitrary resources.
+        microphoneGranted = true
+        request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+    }
+
     private fun askForMicrophone(request: PermissionRequest) {
-        val origin = request.origin
         if (micProbe != null) micProbePromptSeen = true
-        val denial = when {
-            !open || !foreground || minimized -> "Microphone requires an open, visible ChatGPT panel."
-            micRequest != null -> "Another microphone permission request is pending."
-            !chatGPTOrigin(origin) -> "Microphone denied: the requesting page is not chatgpt.com."
-            !request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) ->
-                "Microphone denied: the page requested resources other than audio alone."
-            ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
-                "Microphone denied: allow Readest microphone access in Android Settings."
-            else -> null
-        }
+        val denial = if (micRequest != null) "Another microphone permission request is pending."
+            else microphoneDenial(request)
         if (denial != null) {
             request.deny()
             if (open && foreground) toast(denial)
             return
         }
+        if (hasRememberedMicrophone()) {
+            grantMicrophone(request)
+            return
+        }
         micRequest = request
-        fun finish(grant: Boolean) {
+        fun finish(grant: Boolean, remember: Boolean = false) {
             if (micRequest !== request) return
             micRequest = null
             micDialog = null
-            if (grant && open && foreground) {
-                microphoneGranted = true
-                request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            if (grant && microphoneDenial(request) == null) {
+                grantMicrophone(request)
+                if (remember && !rememberMicrophone()) {
+                    toast("Microphone allowed for now, but the choice could not be saved.")
+                }
             } else request.deny()
         }
         micDialog = AlertDialog.Builder(activity)
             .setTitle("Allow ChatGPT microphone?")
-            .setMessage("Allow chatgpt.com to use your microphone in this embedded browser for voice conversations.")
-            .setPositiveButton("Allow") { _, _ -> finish(true) }
+            .setMessage("Allow chatgpt.com to use your microphone for voice conversations. Always allow remembers this choice on this device. You can change it from the panel's options menu.")
+            .setPositiveButton("Always allow") { _, _ -> finish(true, remember = true) }
+            .setNeutralButton("Allow once") { _, _ -> finish(true) }
             .setNegativeButton("Deny") { _, _ -> finish(false) }
             .setOnCancelListener { finish(false) }
             .create()
