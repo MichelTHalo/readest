@@ -1,6 +1,7 @@
 package com.readest.native_bridge
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.AppOpsManager
@@ -28,11 +29,13 @@ import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
+import android.text.style.ReplacementSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
+import android.view.animation.LinearInterpolator
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -58,7 +61,9 @@ import androidx.webkit.WebViewFeature
 import java.io.File
 import java.net.URI
 import java.util.UUID
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Experimental browser overlay. Remote pages never load in the Tauri WebView:
@@ -101,6 +106,8 @@ internal class EmbeddedChatGPTPanel(
     private var micActive = false
     private var micWatchGeneration = 0L
     private var stopMicWatch: (() -> Unit)? = null
+    private var micWaveAnimator: ValueAnimator? = null
+    private var micWavePhase = 0f
     private var micProbe: String? = null
     private var micProbePromptSeen = false
     private var micProbeDeadline = 0L
@@ -422,10 +429,14 @@ internal class EmbeddedChatGPTPanel(
         val showActive = minimized && micActive
         title.maxLines = if (showActive) 2 else 1
         if (showActive) {
-            val label = SpannableString("ChatGPT\n● Mic active")
+            // The inline bars are decorative: only the native recording
+            // activity flag controls them. They never sample microphone audio.
+            val label = SpannableString("ChatGPT\n▮ Mic active")
             val statusStart = "ChatGPT\n".length
+            val activeColor = if (dark) Color.rgb(118, 231, 164) else Color.rgb(20, 117, 65)
+            label.setSpan(MicActivityWave(activeColor), statusStart, statusStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             label.setSpan(
-                ForegroundColorSpan(if (dark) Color.rgb(118, 231, 164) else Color.rgb(20, 117, 65)),
+                ForegroundColorSpan(activeColor),
                 statusStart, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
             )
             label.setSpan(RelativeSizeSpan(.75f), statusStart, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -437,10 +448,59 @@ internal class EmbeddedChatGPTPanel(
         }
     }
 
+    private inner class MicActivityWave(activeColor: Int) : ReplacementSpan() {
+        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = activeColor }
+
+        override fun getSize(
+            paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?,
+        ): Int = dp(16)
+
+        override fun draw(
+            canvas: Canvas, text: CharSequence, start: Int, end: Int,
+            x: Float, top: Int, y: Int, bottom: Int, paint: Paint,
+        ) {
+            val base = y - dp(1).toFloat()
+            val radius = dp(1).toFloat()
+            for (index in 0 until 4) {
+                val wave = ((sin(micWavePhase * 2.0 * PI + index * 1.45) + 1.0) / 2.0).toFloat()
+                val height = dp(3) + wave * dp(8)
+                val left = x + index * dp(4)
+                canvas.drawRoundRect(left, base - height, left + dp(2), base, radius, radius, barPaint)
+            }
+        }
+    }
+
+    private fun startMicWave() {
+        stopMicWave()
+        // The active-op indicator is supported on API 30+, so this respects
+        // the user's Android animation setting without needing an older API.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !ValueAnimator.areAnimatorsEnabled()) return
+        if (!open || !foreground || !minimized || !micActive) return
+        micWaveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 900L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.RESTART
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                micWavePhase = it.animatedValue as Float
+                if (open && foreground && minimized && micActive) title.invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun stopMicWave() {
+        micWaveAnimator?.cancel()
+        micWaveAnimator?.removeAllUpdateListeners()
+        micWaveAnimator = null
+        micWavePhase = 0f
+    }
+
     private fun setMicActive(active: Boolean) {
         if (micActive == active) return
         micActive = active
         updatePanelTitle()
+        if (active) startMicWave() else stopMicWave()
     }
 
     private fun startMicIndicator() {
@@ -461,6 +521,7 @@ internal class EmbeddedChatGPTPanel(
         stopMicWatch?.invoke()
         stopMicWatch = null
         setMicActive(false)
+        stopMicWave()
     }
 
     /**
