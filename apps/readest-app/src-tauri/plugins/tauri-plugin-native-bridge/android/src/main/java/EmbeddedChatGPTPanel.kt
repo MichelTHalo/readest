@@ -517,7 +517,7 @@ internal class EmbeddedChatGPTPanel(
         stagedPage?.delete()
         stagedPage = file
         restore()
-        toast("Page ready. In the linked chat, tap +, then add or upload a file to preview it.")
+        toast("Page captured, not sent. In ChatGPT, tap +, then add photos or files. Choose Attach page to confirm.")
         return true
     }
 
@@ -546,7 +546,15 @@ internal class EmbeddedChatGPTPanel(
             params.isCaptureEnabled || params.mode !in setOf(WebChromeClient.FileChooserParams.MODE_OPEN,
                 WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) || pageChooser != null) {
             callback.onReceiveValue(null)
-            if (open && foreground) toast("Prepare a page in Readest and open its linked conversation before adding an image.")
+            if (open && foreground) {
+                val message = when {
+                    file == null || !file.isFile -> "No page prepared. Long-press the Readest AI button and choose Share current page."
+                    !isLinkedConversationVisible() -> "Open the linked book conversation before attaching its page."
+                    !acceptsJpeg || params.isCaptureEnabled -> "Choose add photos or files, not camera or a different file type."
+                    else -> "Close the existing attachment dialog and try again."
+                }
+                toast(message)
+            }
             return
         }
         val preview = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = 2 })

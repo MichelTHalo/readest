@@ -1,16 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import {
-  ImagePlus,
-  Link2,
-  MessageCircle,
-  Mic,
-  PanelTop,
-  Settings2,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { ImagePlus, Link2, RotateCcw, Settings2, Sparkles, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '@/hooks/useTranslation';
 import { clearSecureItem, getSecureItem, setSecureItem } from '@/utils/bridge';
@@ -18,8 +9,6 @@ import {
   bookChatGPTLinkKey,
   normalizeChatGPTConversationLink,
 } from '@/services/companion/chatgptLink';
-import type { ReadingContext } from '@/services/companion/geminiLive';
-import GeminiCompanionPanel, { type GeminiMode } from './GeminiCompanionPanel';
 
 const BUTTON_SIZE = 56;
 const EDGE = 8;
@@ -67,23 +56,13 @@ function positionPixels(position: Position) {
 type Props = {
   bookHash: string;
   bookTitle: string;
-  getReadingContext?: () => ReadingContext;
   getPageRegion?: () => { x: number; y: number; width: number; height: number } | null;
-  onOpenReadestAI: () => void;
-  onOpenReadestVoice?: () => void;
 };
 
 /**
  * A tap opens the linked chat; hold and drag to move, or hold and release for options.
  */
-export default function ChatGPTCompanionMenu({
-  bookHash,
-  bookTitle,
-  getReadingContext,
-  getPageRegion,
-  onOpenReadestAI,
-  onOpenReadestVoice,
-}: Props) {
+export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegion }: Props) {
   const _ = useTranslation();
   const menuId = useId();
   const inputId = useId();
@@ -96,7 +75,7 @@ export default function ChatGPTCompanionMenu({
   const [busy, setBusy] = useState(false);
   const [captureHidden, setCaptureHidden] = useState(false);
   const [error, setError] = useState('');
-  const [geminiMode, setGeminiMode] = useState<GeminiMode | null>(null);
+  const [embeddedFailed, setEmbeddedFailed] = useState(false);
   const embeddedLink = useRef<string | null>(null);
   const mounted = useRef(true);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -185,6 +164,7 @@ export default function ChatGPTCompanionMenu({
     if (!url || busy) return;
     setBusy(true);
     setError('');
+    setEmbeddedFailed(false);
     try {
       // Android's permission is optional for text. Web content must still
       // request and receive its own origin-scoped microphone permission.
@@ -212,6 +192,7 @@ export default function ChatGPTCompanionMenu({
       if (mounted.current) {
         closeEmbedded();
         setOpen(true);
+        setEmbeddedFailed(true);
         setError(
           _(
             'Embedded ChatGPT could not open. Update Android System WebView or use the Chrome panel.',
@@ -257,10 +238,15 @@ export default function ChatGPTCompanionMenu({
           payload: { url, chatgptEmbedded: 'close', chatgptSession: menuId },
         }).catch(() => {});
       }
-    } catch {
+    } catch (cause) {
       if (mounted.current) {
         setOpen(true);
-        setError(_('Could not prepare this page. Open a book and try again.'));
+        const detail =
+          typeof cause === 'string' ? cause : cause instanceof Error ? cause.message : '';
+        setError(
+          _('Could not prepare this page. Open a book and try again.') +
+            (detail ? ` (${detail})` : ''),
+        );
       }
     } finally {
       if (mounted.current) {
@@ -298,6 +284,20 @@ export default function ChatGPTCompanionMenu({
     setDraft(link ?? '');
     setError('');
     setEditing(true);
+  };
+
+  const resetPosition = () => {
+    try {
+      localStorage.removeItem(POSITION_KEY);
+    } catch {
+      // Reset the current reader even if storage is unavailable.
+    }
+    latestPosition.current = null;
+    setPosition(null);
+    setOpen(false);
+    setEditing(false);
+    // Read the new CSS-safe-area-aware location after React lays it out.
+    requestAnimationFrame(() => requestAnimationFrame(() => updateEmbeddedPosition()));
   };
 
   const showOptions = () => {
@@ -399,22 +399,6 @@ export default function ChatGPTCompanionMenu({
     ? Math.max(0, (above ? pixels.y : viewportHeight - pixels.y - BUTTON_SIZE) - EDGE * 2)
     : undefined;
 
-  if (geminiMode) {
-    return (
-      <GeminiCompanionPanel
-        key={geminiMode}
-        bookHash={bookHash}
-        bookTitle={bookTitle}
-        mode={geminiMode}
-        getContext={getReadingContext ?? (() => ({ title: bookTitle }))}
-        onClose={() => {
-          setGeminiMode(null);
-          setOpen(false);
-        }}
-      />
-    );
-  }
-
   return (
     <div
       className='fixed z-[35] h-14 w-14'
@@ -431,7 +415,7 @@ export default function ChatGPTCompanionMenu({
       {open && (
         <section
           id={menuId}
-          aria-label={_('AI companion')}
+          aria-label={_('ChatGPT settings')}
           className='eink-bordered bg-base-100 border-base-300 absolute w-[min(20rem,calc(100vw-1rem))] max-h-[65dvh] overflow-y-auto rounded-2xl border p-3 shadow-xl'
           style={{
             ...(above ? { bottom: 'calc(100% + 8px)' } : { top: 'calc(100% + 8px)' }),
@@ -442,7 +426,7 @@ export default function ChatGPTCompanionMenu({
         >
           <div className='flex items-center gap-2'>
             <div className='min-w-0 flex-1'>
-              <h2 className='font-semibold'>{_('AI companion')}</h2>
+              <h2 className='font-semibold'>{_('ChatGPT settings')}</h2>
               <p className='text-base-content/70 truncate text-xs' title={bookTitle}>
                 {bookTitle}
               </p>
@@ -517,36 +501,6 @@ export default function ChatGPTCompanionMenu({
             </div>
           ) : (
             <div className='mt-2 space-y-2'>
-              <button
-                type='button'
-                className='btn btn-contrast min-h-11 w-full justify-start'
-                onClick={() => {
-                  closeEmbedded();
-                  setGeminiMode('voice');
-                }}
-              >
-                <Mic aria-hidden='true' className='size-5' /> {_('Gemini Live voice')}
-              </button>
-              <button
-                type='button'
-                className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
-                onClick={() => {
-                  closeEmbedded();
-                  setGeminiMode('text');
-                }}
-              >
-                <MessageCircle aria-hidden='true' className='size-5' /> {_('Gemini text chat')}
-              </button>
-              <button
-                type='button'
-                className='btn btn-ghost min-h-11 w-full justify-start'
-                onClick={() => {
-                  closeEmbedded();
-                  setGeminiMode('settings');
-                }}
-              >
-                <Settings2 aria-hidden='true' className='size-4' /> {_('Gemini settings')}
-              </button>
               <div className='border-base-300 flex items-center justify-between gap-2 border-t pt-2'>
                 <p className='text-base-content/70 text-xs'>
                   {loaded
@@ -576,60 +530,42 @@ export default function ChatGPTCompanionMenu({
                   <Link2 aria-hidden='true' className='size-4' /> {_('Link conversation')}
                 </button>
               )}
-              <button
-                type='button'
-                className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
-                disabled={!link || busy || !loaded}
-                onClick={() => void launchLinkedChat()}
-              >
-                <Sparkles aria-hidden='true' className='size-5' /> {_('Open ChatGPT panel')}
-              </button>
-              <button
-                type='button'
-                className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
-                disabled={!link || busy || !loaded}
-                onClick={() => void launchEmbedded()}
-              >
-                <PanelTop aria-hidden='true' className='size-5' />{' '}
-                {_('Embedded ChatGPT (experimental)')}
-              </button>
               {getPageRegion && (
+                <div className='border-base-300 space-y-1.5 border-t pt-2'>
+                  <button
+                    type='button'
+                    className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
+                    disabled={!link || busy || !loaded}
+                    onClick={() => void shareCurrentPage()}
+                  >
+                    <ImagePlus aria-hidden='true' className='size-5' />
+                    {_('Share current page with ChatGPT')}
+                  </button>
+                  <p className='text-base-content/70 px-1 text-xs'>
+                    {_('Prepares an image of the current page. In ChatGPT, tap + to attach it.')}
+                  </p>
+                </div>
+              )}
+              <div className='border-base-300 border-t pt-2'>
+                <button
+                  type='button'
+                  className='btn btn-ghost min-h-11 w-full justify-start'
+                  disabled={busy || position === null}
+                  onClick={resetPosition}
+                >
+                  <RotateCcw aria-hidden='true' className='size-4' /> {_('Reset button position')}
+                </button>
+              </div>
+              {embeddedFailed && (
                 <button
                   type='button'
                   className='btn btn-outline eink-bordered min-h-11 w-full justify-start'
                   disabled={!link || busy || !loaded}
-                  onClick={() => void shareCurrentPage()}
+                  onClick={() => void launchLinkedChat()}
                 >
-                  <ImagePlus aria-hidden='true' className='size-5' />
-                  {_('Share current page with ChatGPT')}
+                  <Sparkles aria-hidden='true' className='size-5' /> {_('Open in Chrome instead')}
                 </button>
               )}
-              <div className='border-base-300 flex flex-wrap gap-1 border-t pt-1'>
-                <button
-                  type='button'
-                  className='btn btn-ghost min-h-11'
-                  onClick={() => {
-                    closeEmbedded();
-                    setOpen(false);
-                    onOpenReadestAI();
-                  }}
-                >
-                  {_('Readest AI')}
-                </button>
-                {onOpenReadestVoice && (
-                  <button
-                    type='button'
-                    className='btn btn-ghost min-h-11'
-                    onClick={() => {
-                      closeEmbedded();
-                      setOpen(false);
-                      onOpenReadestVoice();
-                    }}
-                  >
-                    {_('Readest voice')}
-                  </button>
-                )}
-              </div>
             </div>
           )}
           {error && (

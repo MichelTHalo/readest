@@ -11,13 +11,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => mocks.translate }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
-vi.mock('@/app/reader/components/GeminiCompanionPanel', () => ({
-  default: ({ mode, bookHash }: { mode: string; bookHash: string }) => (
-    <div data-testid='gemini-panel'>
-      {mode}:{bookHash}
-    </div>
-  ),
-}));
 vi.mock('@/utils/bridge', () => ({
   getSecureItem: async ({ key }: { key: string }) => ({ value: mocks.links.get(key) }),
   setSecureItem: async ({ key, value }: { key: string; value: string }) => {
@@ -51,7 +44,6 @@ function renderBook(
       bookHash={bookHash}
       bookTitle={bookHash}
       getPageRegion={getPageRegion}
-      onOpenReadestAI={vi.fn()}
     />,
   );
 }
@@ -66,17 +58,18 @@ async function openMenu() {
   fireEvent.contextMenu(await shortcut());
 }
 
-it('cannot open any ChatGPT conversation before the book has a private link', async () => {
+it('shows only link setup and relevant reader controls before linking a book', async () => {
   renderBook('first-book');
   await openMenu();
   await screen.findByRole('button', { name: 'Link conversation' });
-  const panel = screen.getByRole<HTMLButtonElement>('button', { name: 'Open ChatGPT panel' });
-  expect(panel.disabled).toBe(true);
-  fireEvent.click(panel);
+  expect(screen.queryByRole('button', { name: 'Open in Chrome instead' })).toBeNull();
+  expect(
+    screen.getByRole<HTMLButtonElement>('button', { name: 'Reset button position' }).disabled,
+  ).toBe(true);
   expect(mocks.invoke).not.toHaveBeenCalled();
 });
 
-it('opens a real browser panel for the saved project chat and relaunches from the single chooser', async () => {
+it('saves the private project chat and opens it directly from a single tap', async () => {
   renderBook('first-book');
   await openMenu();
   fireEvent.click(await screen.findByRole('button', { name: 'Link conversation' }));
@@ -87,45 +80,14 @@ it('opens a real browser panel for the saved project chat and relaunches from th
   await openMenu();
   await screen.findByText('Linked to this book');
   expect(mocks.links.get(bookChatGPTLinkKey('first-book'))).toBe(firstChat);
-  expect(screen.queryByRole('button', { name: 'Voice chat' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Chat' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Open ChatGPT panel' }));
+  expect(screen.queryByRole('button', { name: 'Open in Chrome instead' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Close AI companion options' }));
+  fireEvent.click(await shortcut());
   await waitFor(() =>
     expect(mocks.invoke).toHaveBeenCalledWith('plugin:native-bridge|open_external_url', {
-      payload: { url: firstChat, chatgptPanel: true },
+      payload: { url: firstChat, chatgptEmbedded: 'open', chatgptSession: expect.any(String) },
     }),
   );
-  await openMenu();
-  fireEvent.click(screen.getByRole('button', { name: 'Open ChatGPT panel' }));
-  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
-  expect(mocks.invoke.mock.calls[1]).toEqual([
-    'plugin:native-bridge|open_external_url',
-    { payload: { url: firstChat, chatgptPanel: true } },
-  ]);
-});
-
-it('keeps the links of two books separate after reopening the menu', async () => {
-  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
-  mocks.links.set(bookChatGPTLinkKey('second-book'), otherChat);
-  const first = renderBook('first-book');
-  await openMenu();
-  await screen.findByText('Linked to this book');
-  fireEvent.click(screen.getByRole('button', { name: 'Open ChatGPT panel' }));
-  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1));
-  first.unmount();
-  renderBook('second-book');
-  await openMenu();
-  await screen.findByText('Linked to this book');
-  fireEvent.click(screen.getByRole('button', { name: 'Open ChatGPT panel' }));
-  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
-  expect(mocks.invoke.mock.calls[0]).toEqual([
-    'plugin:native-bridge|open_external_url',
-    { payload: { url: firstChat, chatgptPanel: true } },
-  ]);
-  expect(mocks.invoke.mock.calls[1]).toEqual([
-    'plugin:native-bridge|open_external_url',
-    { payload: { url: otherChat, chatgptPanel: true } },
-  ]);
 });
 
 it('rejects project-only and shared links rather than saving a wrong target', async () => {
@@ -144,18 +106,19 @@ it('rejects project-only and shared links rather than saving a wrong target', as
   expect(mocks.invoke).not.toHaveBeenCalled();
 });
 
-it('does not open a generic chat when Android cannot launch the linked conversation', async () => {
+it('does not open a generic chat if both embedded and fallback browser fail', async () => {
   mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
-  mocks.invoke.mockRejectedValueOnce(new Error('No activity found'));
+  mocks.invoke.mockResolvedValueOnce({ granted: true });
+  mocks.invoke.mockRejectedValueOnce(new Error('Embedded browser unavailable'));
   renderBook('first-book');
-  await openMenu();
-  await screen.findByText('Linked to this book');
-  fireEvent.click(screen.getByRole('button', { name: 'Open ChatGPT panel' }));
-  expect((await screen.findByRole('alert')).textContent).toContain(
-    'Could not open the ChatGPT panel',
+  fireEvent.click(await shortcut());
+  await screen.findByRole('alert');
+  mocks.invoke.mockRejectedValueOnce(new Error('No activity found'));
+  fireEvent.click(screen.getByRole('button', { name: 'Open in Chrome instead' }));
+  await waitFor(() =>
+    expect(screen.getByRole('alert').textContent).toContain('Could not open the ChatGPT panel'),
   );
-  expect(mocks.invoke).toHaveBeenCalledTimes(1);
-  expect(mocks.invoke.mock.calls[0]).toEqual([
+  expect(mocks.invoke.mock.calls.at(-1)).toEqual([
     'plugin:native-bridge|open_external_url',
     { payload: { url: firstChat, chatgptPanel: true } },
   ]);
@@ -172,27 +135,28 @@ it('removes only the current book link and prevents further launches', async () 
   await screen.findByText('No conversation linked');
   expect(mocks.links.has(bookChatGPTLinkKey('first-book'))).toBe(false);
   expect(mocks.links.get(bookChatGPTLinkKey('second-book'))).toBe(otherChat);
-  expect(
-    screen.getByRole<HTMLButtonElement>('button', { name: 'Open ChatGPT panel' }).disabled,
-  ).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Open in Chrome instead' })).toBeNull();
 });
 
-it('offers both integrated Gemini modes from a single floating launcher without launching a browser', async () => {
+it('shows a compact ChatGPT settings menu without other AI providers or duplicate launchers', async () => {
   mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
-  const view = renderBook('first-book');
-  expect(screen.getAllByRole('button')).toHaveLength(1);
+  renderBook('first-book', () => ({ x: 0, y: 0, width: 300, height: 600 }));
   await openMenu();
-  await screen.findByText('Linked to this book');
-  expect(screen.getByRole('button', { name: 'Gemini text chat' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Gemini Live voice' }));
-  expect(screen.getByTestId('gemini-panel').textContent).toBe('voice:first-book');
-  expect(mocks.invoke).not.toHaveBeenCalled();
-  expect(mocks.links.get(bookChatGPTLinkKey('first-book'))).toBe(firstChat);
-  view.unmount();
-  renderBook('second-book');
-  await openMenu();
-  fireEvent.click(screen.getByRole('button', { name: 'Gemini text chat' }));
-  expect(screen.getByTestId('gemini-panel').textContent).toBe('text:second-book');
+  expect(screen.getByRole('region', { name: 'ChatGPT settings' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Edit link' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Share current page with ChatGPT' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Reset button position' })).toBeTruthy();
+  for (const label of [
+    'Gemini Live voice',
+    'Gemini text chat',
+    'Gemini settings',
+    'Readest AI',
+    'Embedded ChatGPT (experimental)',
+    'Open ChatGPT panel',
+    'Open in Chrome instead',
+  ]) {
+    expect(screen.queryByRole('button', { name: label })).toBeNull();
+  }
   expect(mocks.invoke).not.toHaveBeenCalled();
 });
 
@@ -200,10 +164,7 @@ it('only opens the isolated embedded panel with a linked private conversation', 
   const view = renderBook('first-book');
   await openMenu();
   await screen.findByRole('button', { name: 'Link conversation' });
-  expect(
-    screen.getByRole<HTMLButtonElement>('button', { name: 'Embedded ChatGPT (experimental)' })
-      .disabled,
-  ).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Open in Chrome instead' })).toBeNull();
   view.unmount();
   mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
   const linked = renderBook('first-book');
@@ -250,7 +211,7 @@ it('keeps Chrome available if embedded WebView cannot open', async () => {
   expect((await screen.findByRole('alert')).textContent).toContain(
     'Embedded ChatGPT could not open',
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Open ChatGPT panel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open in Chrome instead' }));
   await waitFor(() =>
     expect(mocks.invoke).toHaveBeenCalledWith('plugin:native-bridge|open_external_url', {
       payload: { url: firstChat, chatgptPanel: true },
@@ -323,7 +284,7 @@ it('opens options on a long press without launching ChatGPT on release', async (
   expect(screen.queryByRole('button', { name: 'Edit link' })).toBeNull();
   fireEvent.pointerUp(button, { button: 0, pointerId: 1 });
   fireEvent.click(button);
-  expect(screen.getByRole('button', { name: 'Gemini Live voice' })).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'ChatGPT settings' })).toBeTruthy();
   expect(mocks.invoke).not.toHaveBeenCalled();
 });
 
@@ -432,4 +393,18 @@ it('moves the existing minimized panel anchor without opening another session', 
   fireEvent.pointerUp(button, { pointerId: 3 });
   fireEvent.click(button);
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(5));
+});
+
+it('resets a saved launcher position to the bottom-right default without launching ChatGPT', async () => {
+  localStorage.setItem('readest-chatgpt-launcher-position-v1', JSON.stringify({ x: 0, y: 0 }));
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  renderBook('first-book');
+  const button = await shortcut();
+  expect(button.parentElement?.style.left).toBe('8px');
+  await openMenu();
+  fireEvent.click(screen.getByRole('button', { name: 'Reset button position' }));
+  expect(button.parentElement?.style.left).toBe('');
+  expect(button.parentElement?.style.top).toBe('');
+  expect(localStorage.getItem('readest-chatgpt-launcher-position-v1')).toBeNull();
+  expect(mocks.invoke).not.toHaveBeenCalled();
 });

@@ -2,11 +2,9 @@
 
 import { LuMessageCircleMore } from 'react-icons/lu';
 import { useEnv } from '@/context/EnvContext';
-import { useSettingsStore } from '@/store/settingsStore';
 import { useNotebookStore } from '@/store/notebookStore';
 import { useSidebarStore } from '@/store/sidebarStore';
 import { useBookData } from '@/store/bookDataStore';
-import { getBookProgress } from '@/store/readerProgressStore';
 import ChatGPTCompanionMenu from './ChatGPTCompanionMenu';
 
 /**
@@ -18,12 +16,6 @@ export default function FloatingAIButton() {
   const { appService } = useEnv();
   const bookData = useBookData(activeBookKey);
   const book = bookData?.book;
-  const { settings } = useSettingsStore();
-  const openVoiceDock = useNotebookStore((state) => state.openVoiceDock);
-  const canVoice =
-    !!appService?.isAndroidApp &&
-    settings?.aiSettings?.enabled &&
-    settings?.aiSettings?.provider === 'chatgpt-plan';
   const isNotebookVisible = useNotebookStore((state) => state.isNotebookVisible);
   const setNotebookVisible = useNotebookStore((state) => state.setNotebookVisible);
   const setNotebookActiveTab = useNotebookStore((state) => state.setNotebookActiveTab);
@@ -54,24 +46,6 @@ export default function FloatingAIButton() {
           if (right - x < 16 || bottom - y < 16) return null;
           return { x, y, width: right - x, height: bottom - y };
         }}
-        getReadingContext={() => {
-          const progress = getBookProgress(activeBookKey);
-          const excerpt = progress?.range?.toString().trim().slice(0, 4000);
-          const total = bookData?.isFixedLayout
-            ? progress?.section.total
-            : progress?.pageinfo.total;
-          return {
-            title: book.title,
-            author: book.author,
-            page:
-              progress?.pageItem?.label ||
-              (progress?.pageinfo ? `${progress.page} / ${total}` : undefined),
-            section: progress?.sectionLabel,
-            excerpt: excerpt || undefined,
-          };
-        }}
-        onOpenReadestAI={openAssistant}
-        onOpenReadestVoice={canVoice ? openVoiceDock : undefined}
       />
     );
   }
