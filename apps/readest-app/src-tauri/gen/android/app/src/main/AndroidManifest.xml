@@ -3,6 +3,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Voice discussion is foreground-only and requires explicit permission. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- Chromium/WebRTC needs audio settings access for communication audio routing. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService"/>

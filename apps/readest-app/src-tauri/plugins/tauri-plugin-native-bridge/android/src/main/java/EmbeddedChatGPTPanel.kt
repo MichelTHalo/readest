@@ -4,10 +4,13 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.SystemClock
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -32,11 +35,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.net.URI
+import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
  * Experimental browser overlay. Remote pages never load in the Tauri WebView:
- * no JS/native bridge, no script injection, and a dedicated persistent profile.
+ * no JS/native bridge and a dedicated persistent profile. The explicit,
+ * user-initiated microphone probe uses only the web media permission API.
  */
 internal class EmbeddedChatGPTPanel(
     private val activity: Activity,
@@ -49,6 +54,7 @@ internal class EmbeddedChatGPTPanel(
     private lateinit var web: WebView
     private lateinit var minimize: TextView
     private lateinit var expand: TextView
+    private lateinit var micButton: TextView
     private var micRequest: PermissionRequest? = null
     private var micDialog: AlertDialog? = null
     private var minimized = false
@@ -59,6 +65,9 @@ internal class EmbeddedChatGPTPanel(
     private var disposed = false
     private var foreground = true
     private var microphoneGranted = false
+    private var micProbe: String? = null
+    private var micProbePromptSeen = false
+    private var micProbeDeadline = 0L
     val isOpen: Boolean get() = open
 
     private fun dp(value: Int): Int =
@@ -205,7 +214,12 @@ internal class EmbeddedChatGPTPanel(
                 customHeight = null
                 sizePanel()
             }
-            button("↻", "Return to linked conversation") { web.loadUrl(target.toString()) }
+            micButton = button("Mic", "Test microphone access") { confirmMicrophoneProbe() }
+            micButton.textSize = 13f
+            button("↻", "Return to linked conversation") {
+                micProbe = null
+                web.loadUrl(target.toString())
+            }
             button("×", "Close embedded ChatGPT") { close() }
             panel.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
 
@@ -265,6 +279,7 @@ internal class EmbeddedChatGPTPanel(
         minimize.contentDescription = if (minimized) "Restore ChatGPT" else "Minimize without closing"
         expand.text = if (expanded && !minimized) "▣" else "□"
         expand.contentDescription = if (expanded && !minimized) "Compact panel" else "Expand panel"
+        micButton.visibility = if (minimized) View.GONE else View.VISIBLE
     }
 
     fun restore() {
@@ -279,6 +294,7 @@ internal class EmbeddedChatGPTPanel(
     fun onHostStopped(): Boolean {
         if (!open || microphoneGranted) return false
         foreground = false
+        micProbe = null
         micRequest?.deny()
         micRequest = null
         micDialog?.dismiss()
@@ -305,15 +321,132 @@ internal class EmbeddedChatGPTPanel(
         return !allowed
     }
 
+    private fun chatGPTOrigin(uri: Uri): Boolean =
+        uri.scheme == "https" && uri.host == "chatgpt.com" &&
+            uri.userInfo == null && (uri.port == -1 || uri.port == 443)
+
+    private fun confirmMicrophoneProbe() {
+        if (!open || !foreground || minimized || micProbe != null || micRequest != null) return
+        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            AlertDialog.Builder(activity)
+                .setTitle("Readest microphone permission")
+                .setMessage("Allow microphone access while using Readest ChatGPT Beta in Android app permissions.")
+                .setPositiveButton("Open settings") { _, _ ->
+                    activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + activity.packageName)))
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        if (!chatGPTOrigin(Uri.parse(web.url ?: ""))) {
+            toast("Open your ChatGPT conversation before testing the microphone.")
+            return
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Test ChatGPT microphone?")
+            .setMessage("This asks the embedded browser to open the microphone briefly and immediately stop it. Readest does not record, save or send the audio. End an active voice conversation first.")
+            .setPositiveButton("Test") { _, _ -> startMicrophoneProbe() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun startMicrophoneProbe() {
+        if (!open || !foreground || minimized || micProbe != null || micRequest != null ||
+            !chatGPTOrigin(Uri.parse(web.url ?: ""))) return
+        val key = "__readestMicProbe_" + UUID.randomUUID().toString().replace("-", "")
+        micProbe = key
+        micProbePromptSeen = false
+        micProbeDeadline = SystemClock.elapsedRealtime() + 45000L
+        // This diagnostic reads no page content or credentials. The opaque result
+        // is a short status string, and the test stream is never attached to
+        // a recorder, peer connection, or other destination.
+        web.requestFocus()
+        web.evaluateJavascript("""
+            (() => {
+                if (location.origin !== 'https://chatgpt.com') return 'wrongOrigin';
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+                    return 'unsupported';
+                window['$key'] = 'pending';
+                Promise.resolve().then(() =>
+                    navigator.mediaDevices.getUserMedia({audio: true, video: false})
+                ).then(stream => {
+                    stream.getTracks().forEach(track => track.stop());
+                    window['$key'] = 'ready';
+                }).catch(error => {
+                    const name = error && error.name;
+                    window['$key'] = ['NotAllowedError', 'NotReadableError', 'NotFoundError',
+                        'AbortError', 'SecurityError', 'OverconstrainedError', 'InvalidStateError']
+                        .includes(name) ? name : 'otherError';
+                });
+                return 'started';
+            })()
+        """.trimIndent()) { result ->
+            if (!open || micProbe != key) return@evaluateJavascript
+            when (result) {
+                "\"started\"" -> pollMicrophoneProbe(key)
+                "\"unsupported\"" -> finishMicrophoneProbe(key, "This WebView does not expose the browser microphone API.")
+                else -> finishMicrophoneProbe(key, "The microphone test could not start. Open the linked chat and retry.")
+            }
+        }
+    }
+
+    private fun pollMicrophoneProbe(key: String) {
+        if (!open || !foreground || micProbe != key) return
+        if (SystemClock.elapsedRealtime() >= micProbeDeadline) {
+            val pending = micRequest
+            micRequest = null
+            micDialog?.dismiss()
+            micDialog = null
+            pending?.deny()
+            finishMicrophoneProbe(key, "The browser did not complete the microphone request within 45 seconds.")
+            return
+        }
+        web.evaluateJavascript("""
+            location.origin === 'https://chatgpt.com' ? (window['$key'] || 'missing') : 'wrongOrigin'
+        """.trimIndent()) { raw ->
+            if (!open || !foreground || micProbe != key) return@evaluateJavascript
+            when (val status = raw?.trim('"')) {
+                "pending" -> web.postDelayed({ pollMicrophoneProbe(key) }, 500L)
+                "ready" -> finishMicrophoneProbe(key, "The embedded WebView successfully opened the microphone. Try ChatGPT Voice again without closing the panel.")
+                "NotAllowedError" -> finishMicrophoneProbe(key, "Microphone denied by the browser (NotAllowedError).")
+                "NotReadableError" -> finishMicrophoneProbe(key, "The browser could not start the audio device (NotReadableError).")
+                "NotFoundError" -> finishMicrophoneProbe(key, "The browser did not find an available microphone (NotFoundError).")
+                "AbortError", "SecurityError", "OverconstrainedError", "InvalidStateError", "otherError" ->
+                    finishMicrophoneProbe(key, "The microphone test failed ($status).")
+                else -> finishMicrophoneProbe(key, "The microphone test page changed or could not be read.")
+            }
+        }
+    }
+
+    private fun finishMicrophoneProbe(key: String, message: String) {
+        if (micProbe != key) return
+        micProbe = null
+        if (!open || !foreground) return
+        val prompt = if (micProbePromptSeen) "A site permission request was received." else "No site permission request was received during the test."
+        AlertDialog.Builder(activity)
+            .setTitle("Microphone test")
+            .setMessage("$message\n\n$prompt")
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
     private fun askForMicrophone(request: PermissionRequest) {
         val origin = request.origin
-        if (!open || !foreground || minimized || micRequest != null || origin.scheme != "https" ||
-            origin.host != "chatgpt.com" || origin.userInfo != null ||
-            (origin.port != -1 && origin.port != 443) ||
-            !request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) ||
-            ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-        ) {
+        if (micProbe != null) micProbePromptSeen = true
+        val denial = when {
+            !open || !foreground || minimized -> "Microphone requires an open, visible ChatGPT panel."
+            micRequest != null -> "Another microphone permission request is pending."
+            !chatGPTOrigin(origin) -> "Microphone denied: the requesting page is not chatgpt.com."
+            !request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) ->
+                "Microphone denied: the page requested resources other than audio alone."
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
+                "Microphone denied: allow Readest microphone access in Android Settings."
+            else -> null
+        }
+        if (denial != null) {
             request.deny()
+            if (open && foreground) toast(denial)
             return
         }
         micRequest = request
@@ -342,6 +475,7 @@ internal class EmbeddedChatGPTPanel(
         if (disposed) return
         disposed = true
         open = false
+        micProbe = null
         root.removeOnLayoutChangeListener(layoutListener)
         micRequest?.deny()
         micRequest = null
