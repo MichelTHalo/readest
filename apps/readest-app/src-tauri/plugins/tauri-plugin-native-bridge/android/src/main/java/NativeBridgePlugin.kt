@@ -2,6 +2,7 @@ package com.readest.native_bridge
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityOptions
 import android.app.Application
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -1625,6 +1626,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                         }
                         invoke.resolve(JSObject().apply { put("success", true) })
                     }
+                    "nativeApp" -> openOfficialChatGPT(target, invoke)
                     "open" -> {
                         try {
                             val existing = embeddedChatGPT
@@ -1690,6 +1692,44 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
             invoke.resolve(ret)
         } catch (e: Exception) {
             invoke.reject("Failed to open URL: ${e.message}")
+        }
+    }
+
+    /**
+     * Ask Android to open the validated private conversation in the official app.
+     * Launch bounds are best-effort only; the OS owns native window placement.
+     * We do not start recording, screen sharing, or send page content.
+     */
+    private fun openOfficialChatGPT(target: java.net.URI, invoke: Invoke) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target.toString())).apply {
+            setPackage("com.openai.chatgpt")
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            if (intent.resolveActivity(activity.packageManager) == null) {
+                invoke.reject("The installed ChatGPT app does not handle this conversation link")
+                return
+            }
+            val options = ActivityOptions.makeBasic()
+            val freeform = activity.packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT)
+            if (freeform) {
+                val visible = Rect()
+                activity.window.decorView.getWindowVisibleDisplayFrame(visible)
+                if (visible.width() > 0 && visible.height() > 0) {
+                    val width = (visible.width() * .86).roundToInt()
+                    val height = (visible.height() * .48).roundToInt()
+                    options.setLaunchBounds(Rect(visible.right - width, visible.bottom - height,
+                        visible.right, visible.bottom))
+                }
+            }
+            activity.startActivity(intent, options.toBundle())
+            closeEmbeddedChatGPT()
+            stopLiveAudio(notify = true)
+            companionVoiceRecognizer?.close()
+            invoke.resolve(JSObject().apply { put("success", true) })
+        } catch (_: Exception) {
+            invoke.reject("Could not open the linked conversation in the official ChatGPT app")
         }
     }
 

@@ -31,7 +31,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:largeHeap="true"
         android:enableOnBackInvokedCallback="false"
-        android:label="Readest ChatGPT Beta"
+        android:label="Readest Live Lab"
         android:theme="@style/Theme.readest"
         android:hardwareAccelerated="true"
         android:requestLegacyExternalStorage="true"
@@ -65,7 +65,7 @@
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
-            android:label="Readest ChatGPT Beta"
+            android:label="Readest Live Lab"
             android:hardwareAccelerated="true"
             android:name=".MainActivity"
             android:exported="true">

@@ -12,6 +12,8 @@
             <action android:name="android.intent.action.PROCESS_TEXT" />
             <data android:mimeType="text/plain" />
         </intent>
+        <!-- Only the official ChatGPT Android app is a native companion target. -->
+        <package android:name="com.openai.chatgpt" />
         <!-- AnkiDroid's content provider, for the vocabulary Anki link (#789). -->
         <package android:name="com.ichi2.anki" />
         <!-- HyperOS's pen engine (HyperOsPenEngine, #7875). -->
