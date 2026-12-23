@@ -35,6 +35,7 @@ const otherChat = 'https://chatgpt.com/c/87654321-4321-4abc-9def-123456789abc';
 
 beforeEach(() => {
   mocks.links.clear();
+  localStorage.clear();
   mocks.invoke.mockReset();
   mocks.invoke.mockResolvedValue({ success: true });
 });
@@ -318,7 +319,8 @@ it('opens options on a long press without launching ChatGPT on release', async (
   renderBook('first-book');
   const button = await shortcut();
   fireEvent.pointerDown(button, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
-  await screen.findByRole('button', { name: 'Edit link' }, { timeout: 1500 });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(screen.queryByRole('button', { name: 'Edit link' })).toBeNull();
   fireEvent.pointerUp(button, { button: 0, pointerId: 1 });
   fireEvent.click(button);
   expect(screen.getByRole('button', { name: 'Gemini Live voice' })).toBeTruthy();
@@ -364,4 +366,70 @@ it('does not prepare a page when the visible reader region is missing', async ()
   fireEvent.click(screen.getByRole('button', { name: 'Share current page with ChatGPT' }));
   expect((await screen.findByRole('alert')).textContent).toContain('Could not prepare this page');
   expect(mocks.invoke).not.toHaveBeenCalled();
+});
+
+it('holds and drags the launcher without opening ChatGPT, then remembers the new position', async () => {
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  const first = renderBook('first-book');
+  const button = await shortcut();
+  vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(window.innerWidth - 64, window.innerHeight - 64, 56, 56),
+  );
+  const originX = window.innerWidth - 36;
+  const originY = window.innerHeight - 36;
+  fireEvent.pointerDown(button, { button: 0, pointerId: 1, clientX: originX, clientY: originY });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  fireEvent.pointerMove(button, { pointerId: 1, clientX: 50, clientY: 100 });
+  fireEvent.pointerUp(button, { pointerId: 1 });
+  fireEvent.click(button);
+  expect(mocks.invoke).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Edit link' })).toBeNull();
+  expect(button.parentElement?.style.left).toBe('22px');
+  expect(button.parentElement?.style.top).toBe('72px');
+  first.unmount();
+  renderBook('second-book');
+  const restored = await shortcut();
+  expect(restored.parentElement?.style.left).toBe('22px');
+  expect(restored.parentElement?.style.top).toBe('72px');
+});
+
+it('moves the existing minimized panel anchor without opening another session', async () => {
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  renderBook('first-book');
+  const button = await shortcut();
+  const originX = window.innerWidth - 36;
+  const originY = window.innerHeight - 36;
+  vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(originX - 28, originY - 28, 56, 56),
+  );
+  fireEvent.click(button);
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
+  const previous = mocks.invoke.mock.calls[1]![1].payload;
+  expect(previous.chatgptAnchor).toEqual({
+    x: originX - 28,
+    y: originY - 28,
+    width: 56,
+    height: 56,
+  });
+  await shortcut();
+  fireEvent.pointerDown(button, { button: 0, pointerId: 2, clientX: originX, clientY: originY });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  fireEvent.pointerMove(button, { pointerId: 2, clientX: 50, clientY: 100 });
+  fireEvent.pointerUp(button, { pointerId: 2 });
+  fireEvent.click(button);
+  expect(mocks.invoke).toHaveBeenCalledTimes(3);
+  expect(mocks.invoke.mock.calls[2]).toEqual([
+    'plugin:native-bridge|open_external_url',
+    {
+      payload: {
+        ...previous,
+        chatgptEmbedded: 'position',
+        chatgptAnchor: { x: 22, y: 72, width: 56, height: 56 },
+      },
+    },
+  ]);
+  fireEvent.pointerDown(button, { button: 0, pointerId: 3, clientX: 50, clientY: 100 });
+  fireEvent.pointerUp(button, { pointerId: 3 });
+  fireEvent.click(button);
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(5));
 });

@@ -21,6 +21,49 @@ import {
 import type { ReadingContext } from '@/services/companion/geminiLive';
 import GeminiCompanionPanel, { type GeminiMode } from './GeminiCompanionPanel';
 
+const BUTTON_SIZE = 56;
+const EDGE = 8;
+const HOLD_MS = 450;
+const POSITION_KEY = 'readest-chatgpt-launcher-position-v1';
+type Position = { x: number; y: number };
+type LauncherRect = Position & { width: number; height: number };
+type Gesture = {
+  pointerId: number;
+  start: Position;
+  origin: Position;
+  held: boolean;
+  dragged: boolean;
+  canceled: boolean;
+};
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+function travel() {
+  return {
+    x: Math.max(0, window.innerWidth - BUTTON_SIZE - EDGE * 2),
+    y: Math.max(0, window.innerHeight - BUTTON_SIZE - EDGE * 2),
+  };
+}
+
+function loadPosition(): Position | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(POSITION_KEY) ?? 'null');
+    if (value && Number.isFinite(value.x) && Number.isFinite(value.y)) {
+      return { x: clamp(value.x, 0, 1), y: clamp(value.y, 0, 1) };
+    }
+  } catch {
+    // A disabled storage area must not prevent the shortcut from opening.
+  }
+  return null;
+}
+
+function positionPixels(position: Position) {
+  const range = travel();
+  return { x: EDGE + position.x * range.x, y: EDGE + position.y * range.y };
+}
+
 type Props = {
   bookHash: string;
   bookTitle: string;
@@ -31,7 +74,7 @@ type Props = {
 };
 
 /**
- * Single per-book ChatGPT shortcut. Long-press opens the companion settings and fallbacks.
+ * A tap opens the linked chat; hold and drag to move, or hold and release for options.
  */
 export default function ChatGPTCompanionMenu({
   bookHash,
@@ -57,13 +100,17 @@ export default function ChatGPTCompanionMenu({
   const embeddedLink = useRef<string | null>(null);
   const mounted = useRef(true);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const holdStart = useRef<{ x: number; y: number } | null>(null);
+  const gesture = useRef<Gesture | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [position, setPosition] = useState<Position | null>(loadPosition);
+  const latestPosition = useRef(position);
+  const [viewportVersion, setViewportVersion] = useState(0);
   const suppressClick = useRef(false);
 
   const cancelHold = () => {
     if (holdTimer.current !== null) clearTimeout(holdTimer.current);
     holdTimer.current = null;
-    holdStart.current = null;
+    gesture.current = null;
   };
 
   useEffect(
@@ -72,6 +119,41 @@ export default function ChatGPTCompanionMenu({
     },
     [],
   );
+
+  const launcherRect = (): LauncherRect | undefined => {
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+    }
+  };
+
+  const updateEmbeddedPosition = (anchor = launcherRect()) => {
+    const url = embeddedLink.current;
+    if (url && anchor) {
+      void invoke('plugin:native-bridge|open_external_url', {
+        payload: {
+          url,
+          chatgptEmbedded: 'position',
+          chatgptSession: menuId,
+          chatgptAnchor: anchor,
+        },
+      }).catch(() => {});
+    }
+  };
+
+  useEffect(() => {
+    const resize = () => setViewportVersion((version) => version + 1);
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+
+  useEffect(() => {
+    if (!viewportVersion) return;
+    const frame = requestAnimationFrame(() => updateEmbeddedPosition());
+    return () => cancelAnimationFrame(frame);
+    // Position updates must never reopen the linked WebView.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewportVersion]);
 
   const closeEmbedded = () => {
     const url = embeddedLink.current;
@@ -109,7 +191,12 @@ export default function ChatGPTCompanionMenu({
       if (!mounted.current) return;
       embeddedLink.current = url;
       const result = await invoke<{ success: boolean }>('plugin:native-bridge|open_external_url', {
-        payload: { url, chatgptEmbedded: 'open', chatgptSession: menuId },
+        payload: {
+          url,
+          chatgptEmbedded: 'open',
+          chatgptSession: menuId,
+          ...(launcherRect() ? { chatgptAnchor: launcherRect() } : {}),
+        },
       });
       if (!result.success) throw new Error('Could not open embedded panel');
       if (!mounted.current) {
@@ -160,6 +247,7 @@ export default function ChatGPTCompanionMenu({
           chatgptEmbedded: 'preparePage',
           chatgptSession: menuId,
           chatgptPageRegion: region,
+          ...(launcherRect() ? { chatgptAnchor: launcherRect() } : {}),
         },
       });
       if (!result.success) throw new Error('Could not prepare page');
@@ -297,6 +385,19 @@ export default function ChatGPTCompanionMenu({
     }
   };
 
+  // Position the menu independently of the button, including near the top/left edges.
+  const pixels = position ? positionPixels(position) : null;
+  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 320;
+  const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 640;
+  const menuWidth = Math.min(320, Math.max(0, viewportWidth - EDGE * 2));
+  const above = pixels ? pixels.y >= viewportHeight - pixels.y - BUTTON_SIZE : true;
+  const menuLeft = pixels
+    ? clamp(pixels.x + BUTTON_SIZE - menuWidth, EDGE, viewportWidth - EDGE - menuWidth) - pixels.x
+    : undefined;
+  const menuSpace = pixels
+    ? Math.max(0, (above ? pixels.y : viewportHeight - pixels.y - BUTTON_SIZE) - EDGE * 2)
+    : undefined;
+
   if (geminiMode) {
     return (
       <GeminiCompanionPanel
@@ -315,9 +416,14 @@ export default function ChatGPTCompanionMenu({
 
   return (
     <div
-      className='fixed end-5 z-[35] flex flex-col items-end gap-2'
+      className='fixed z-[35] h-14 w-14'
       style={{
-        bottom: 'calc(5.25rem + env(safe-area-inset-bottom, 0px))',
+        ...(pixels
+          ? { left: pixels.x, top: pixels.y }
+          : {
+              right: 'calc(8px + env(safe-area-inset-right, 0px))',
+              bottom: 'calc(8px + env(safe-area-inset-bottom, 0px))',
+            }),
         visibility: captureHidden ? 'hidden' : undefined,
       }}
     >
@@ -325,7 +431,13 @@ export default function ChatGPTCompanionMenu({
         <section
           id={menuId}
           aria-label={_('AI companion')}
-          className='eink-bordered bg-base-100 border-base-300 w-[min(20rem,calc(100vw-2.5rem))] max-h-[65dvh] overflow-y-auto rounded-2xl border p-3 shadow-xl'
+          className='eink-bordered bg-base-100 border-base-300 absolute w-[min(20rem,calc(100vw-1rem))] max-h-[65dvh] overflow-y-auto rounded-2xl border p-3 shadow-xl'
+          style={{
+            ...(above ? { bottom: 'calc(100% + 8px)' } : { top: 'calc(100% + 8px)' }),
+            ...(menuLeft === undefined ? { right: 0 } : { left: menuLeft }),
+            maxHeight:
+              menuSpace === undefined ? undefined : Math.min(menuSpace, viewportHeight * 0.65),
+          }}
         >
           <div className='flex items-center gap-2'>
             <div className='min-w-0 flex-1'>
@@ -529,30 +641,90 @@ export default function ChatGPTCompanionMenu({
       <button
         type='button'
         onClick={activateShortcut}
+        ref={buttonRef}
         onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          cancelHold();
+          if (event.button !== 0 || gesture.current) return;
+          const rect = event.currentTarget.getBoundingClientRect();
           suppressClick.current = false;
-          holdStart.current = { x: event.clientX, y: event.clientY };
+          gesture.current = {
+            pointerId: event.pointerId,
+            start: { x: event.clientX, y: event.clientY },
+            origin: { x: rect.left, y: rect.top },
+            held: false,
+            dragged: false,
+            canceled: false,
+          };
+          try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+          } catch {
+            // Pointer capture may be unavailable with some input devices.
+          }
           holdTimer.current = setTimeout(() => {
-            suppressClick.current = true;
-            cancelHold();
-            showOptions();
-          }, 550);
+            if (gesture.current && !gesture.current.canceled) gesture.current.held = true;
+          }, HOLD_MS);
         }}
         onPointerMove={(event) => {
-          const start = holdStart.current;
-          if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 12) {
+          const active = gesture.current;
+          if (!active || active.pointerId !== event.pointerId || active.canceled) return;
+          const dx = event.clientX - active.start.x;
+          const dy = event.clientY - active.start.y;
+          if (!active.dragged && Math.hypot(dx, dy) <= 10) return;
+          if (!active.held) {
+            active.canceled = true;
+            suppressClick.current = true;
+            return;
+          }
+          active.dragged = true;
+          suppressClick.current = true;
+          setOpen(false);
+          setEditing(false);
+          const range = travel();
+          const next = {
+            x: range.x ? clamp((active.origin.x + dx - EDGE) / range.x, 0, 1) : 0,
+            y: range.y ? clamp((active.origin.y + dy - EDGE) / range.y, 0, 1) : 0,
+          };
+          latestPosition.current = next;
+          setPosition(next);
+        }}
+        onPointerUp={(event) => {
+          const active = gesture.current;
+          if (!active || active.pointerId !== event.pointerId) return;
+          if (active.dragged && latestPosition.current) {
+            const next = latestPosition.current;
+            try {
+              localStorage.setItem(POSITION_KEY, JSON.stringify(next));
+            } catch {
+              // Moving still works if local storage is disabled.
+            }
+            updateEmbeddedPosition({
+              ...positionPixels(next),
+              width: BUTTON_SIZE,
+              height: BUTTON_SIZE,
+            });
+          } else if (active.held && !active.canceled) {
+            suppressClick.current = true;
+            showOptions();
+          }
+          cancelHold();
+        }}
+        onPointerCancel={() => {
+          if (gesture.current?.dragged) setPosition(loadPosition());
+          latestPosition.current = loadPosition();
+          suppressClick.current = true;
+          cancelHold();
+        }}
+        onLostPointerCapture={() => {
+          // A normal pointer-up already cleared the gesture.
+          if (gesture.current) {
+            if (gesture.current.dragged) setPosition(loadPosition());
+            latestPosition.current = loadPosition();
+            suppressClick.current = true;
             cancelHold();
           }
         }}
-        onPointerUp={cancelHold}
-        onPointerCancel={cancelHold}
-        onPointerLeave={cancelHold}
         onContextMenu={(event) => {
           event.preventDefault();
-          if (holdStart.current) suppressClick.current = true;
-          cancelHold();
+          if (gesture.current) return;
           showOptions();
         }}
         onKeyDown={(event) => {
@@ -563,11 +735,11 @@ export default function ChatGPTCompanionMenu({
           }
         }}
         aria-label={open ? _('Close AI companion options') : _('Open linked ChatGPT')}
-        title={_('Tap to open ChatGPT. Long-press for companion options.')}
+        title={_('Tap to open ChatGPT. Hold and drag to move, or hold and release for options.')}
         aria-expanded={open}
         disabled={busy || !loaded}
         aria-controls={open ? menuId : undefined}
-        className='btn btn-contrast btn-circle h-14 w-14 select-none shadow-lg'
+        className='btn btn-contrast btn-circle h-14 w-14 touch-none select-none shadow-lg'
       >
         {open ? (
           <X aria-hidden='true' className='size-6' />

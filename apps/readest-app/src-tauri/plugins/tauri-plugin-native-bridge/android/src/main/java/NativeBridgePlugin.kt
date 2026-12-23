@@ -144,6 +144,7 @@ class OpenExternalUrlArgs {
     var chatgptEmbedded: String? = null
     var chatgptSession: String? = null
     var chatgptPageRegion: CaptureWebviewRegionArgs? = null
+    var chatgptAnchor: CaptureWebviewRegionArgs? = null
 }
 
 @InvokeArg
@@ -1616,17 +1617,27 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                         }
                         invoke.resolve(JSObject().apply { put("success", true) })
                     }
+                    "position" -> {
+                        val existing = embeddedChatGPT
+                        if (existing != null && existing.isOpen &&
+                            existing.session == session && existing.target == target) {
+                            launcherAnchor(args.chatgptAnchor)?.let { existing.setLauncherAnchor(it) }
+                        }
+                        invoke.resolve(JSObject().apply { put("success", true) })
+                    }
                     "open" -> {
                         try {
                             val existing = embeddedChatGPT
                             if (existing != null && existing.isOpen && existing.session == session &&
                                 existing.target == target) {
+                                launcherAnchor(args.chatgptAnchor)?.let { existing.setLauncherAnchor(it) }
                                 existing.restore()
                             } else {
                                 closeEmbeddedChatGPT()
                                 stopLiveAudio(notify = true)
                                 companionVoiceRecognizer?.close()
                                 embeddedChatGPT = EmbeddedChatGPTPanel(activity, target, session).also {
+                                    it.setLauncherAnchor(launcherAnchor(args.chatgptAnchor))
                                     it.show()
                                 }
                             }
@@ -1654,6 +1665,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                                     embeddedChatGPT = it
                                 }
                             }
+                            launcherAnchor(args.chatgptAnchor)?.let { destination.setLauncherAnchor(it) }
                             prepareChatGPTPage(invoke, destination, region)
                         } catch (_: Exception) {
                             invoke.reject("Could not prepare the current book page")
@@ -1679,6 +1691,27 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         } catch (e: Exception) {
             invoke.reject("Failed to open URL: ${e.message}")
         }
+    }
+
+    private fun launcherAnchor(region: CaptureWebviewRegionArgs?): Rect? {
+        val reader = webViewRef ?: return null
+        val root = activity.findViewById<View>(android.R.id.content) ?: return null
+        if (region == null || reader.width <= 0 || reader.height <= 0 ||
+            !listOf(region.x, region.y, region.width, region.height).all { it.isFinite() } ||
+            region.width <= 0 || region.height <= 0) return null
+        val density = reader.resources.displayMetrics.density
+        val readerLocation = IntArray(2)
+        val rootLocation = IntArray(2)
+        reader.getLocationInWindow(readerLocation)
+        root.getLocationInWindow(rootLocation)
+        val dx = readerLocation[0] - rootLocation[0]
+        val dy = readerLocation[1] - rootLocation[1]
+        val left = (region.x * density).roundToInt().coerceIn(0, reader.width)
+        val top = (region.y * density).roundToInt().coerceIn(0, reader.height)
+        val right = ((region.x + region.width) * density).roundToInt().coerceIn(left, reader.width)
+        val bottom = ((region.y + region.height) * density).roundToInt().coerceIn(top, reader.height)
+        if (right <= left || bottom <= top) return null
+        return Rect(left + dx, top + dy, right + dx, bottom + dy)
     }
 
     private fun prepareChatGPTPage(invoke: Invoke, destination: EmbeddedChatGPTPanel, region: CaptureWebviewRegionArgs) {

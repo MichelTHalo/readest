@@ -12,6 +12,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
@@ -98,6 +99,7 @@ internal class EmbeddedChatGPTPanel(
     private val rememberedMicrophone = File(activity.noBackupFilesDir, "embedded-chatgpt-mic-https-chatgpt-com-v1")
     private var micRequest: PermissionRequest? = null
     private var micDialog: AlertDialog? = null
+    private var launcherAnchor: Rect? = null
     private var minimized = false
     private var expanded = false
     private var customWidth: Int? = null
@@ -393,6 +395,13 @@ internal class EmbeddedChatGPTPanel(
         menu.show()
     }
 
+    // The reader passes a rectangle in root-view pixels. Moving the shortcut
+    // only changes the minimized capsule placement, not the live WebView.
+    fun setLauncherAnchor(anchor: Rect?) {
+        launcherAnchor = anchor
+        if (minimized) sizePanel()
+    }
+
     private fun sizePanel() {
         if (!open) return
         val insets = ViewCompat.getRootWindowInsets(root)
@@ -409,9 +418,40 @@ internal class EmbeddedChatGPTPanel(
         val height = if (minimized) dp(48).coerceAtMost(availableH) else normalHeight
         panelShape.cornerRadius = dp(if (minimized) 24 else 22).toFloat()
         panel.invalidateOutline()
-        panel.layoutParams = FrameLayout.LayoutParams(width, height, Gravity.BOTTOM or Gravity.RIGHT).apply {
-            rightMargin = right
-            bottomMargin = bottom
+        if (minimized) {
+            val minX = dp(8) + (insets?.left ?: 0)
+            val minY = dp(8) + (insets?.top ?: 0)
+            val maxX = (root.width - right - width).coerceAtLeast(minX)
+            val maxY = (root.height - bottom - height).coerceAtLeast(minY)
+            val gap = dp(8)
+            val anchor = launcherAnchor
+            val x: Int
+            val y: Int
+            if (anchor == null) {
+                x = (maxX - dp(56) - gap).coerceIn(minX, maxX)
+                y = (maxY - dp(4)).coerceIn(minY, maxY)
+            } else {
+                val leftOf = anchor.left - gap - width
+                val rightOf = anchor.right + gap
+                val above = anchor.top - gap - height
+                val below = anchor.bottom + gap
+                if (leftOf >= minX || rightOf <= maxX) {
+                    x = (if (leftOf >= minX) leftOf else rightOf).coerceIn(minX, maxX)
+                    y = (anchor.centerY() - height / 2).coerceIn(minY, maxY)
+                } else {
+                    x = (anchor.centerX() - width / 2).coerceIn(minX, maxX)
+                    y = (if (above >= minY) above else below).coerceIn(minY, maxY)
+                }
+            }
+            panel.layoutParams = FrameLayout.LayoutParams(width, height, Gravity.TOP or Gravity.LEFT).apply {
+                leftMargin = x
+                topMargin = y
+            }
+        } else {
+            panel.layoutParams = FrameLayout.LayoutParams(width, height, Gravity.BOTTOM or Gravity.RIGHT).apply {
+                rightMargin = right
+                bottomMargin = bottom
+            }
         }
         // Preserve the full browser viewport (both width and height) when
         // minimized, so the tiny capsule doesn't reflow the live conversation.

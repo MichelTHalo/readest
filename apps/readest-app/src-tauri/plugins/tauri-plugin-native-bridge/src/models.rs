@@ -366,13 +366,15 @@ pub struct OpenExternalUrlRequest {
     /// Android-only partial browser panel for a linked ChatGPT conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chatgpt_panel: Option<bool>,
-    /// Android-only isolated WebView; "open", "close" or "preparePage".
+    /// Android-only isolated WebView; "open", "close", "position" or "preparePage".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chatgpt_embedded: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chatgpt_session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chatgpt_page_region: Option<CaptureWebviewRegionRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chatgpt_anchor: Option<CaptureWebviewRegionRequest>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
