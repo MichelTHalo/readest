@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { ImagePlus, Link2, RotateCcw, Settings2, Sparkles, X } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
+import { addPluginListener, invoke, type PluginListener } from '@tauri-apps/api/core';
 import { useTranslation } from '@/hooks/useTranslation';
 import { clearSecureItem, getSecureItem, setSecureItem } from '@/utils/bridge';
 import {
@@ -14,17 +14,6 @@ const BUTTON_SIZE = 56;
 const EDGE = 8;
 const HOLD_MS = 450;
 const POSITION_KEY = 'readest-chatgpt-launcher-position-v1';
-const MODE_KEY = 'readest-companion-launch-mode-v1';
-type LaunchMode = 'embedded' | 'native';
-
-function loadLaunchMode(): LaunchMode {
-  try {
-    return localStorage.getItem(MODE_KEY) === 'native' ? 'native' : 'embedded';
-  } catch {
-    return 'embedded';
-  }
-}
-
 type Position = { x: number; y: number };
 type LauncherRect = Position & { width: number; height: number };
 type Gesture = {
@@ -87,8 +76,9 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
   const [captureHidden, setCaptureHidden] = useState(false);
   const [error, setError] = useState('');
   const [embeddedFailed, setEmbeddedFailed] = useState(false);
-  const [mode, setMode] = useState<LaunchMode>(loadLaunchMode);
   const embeddedLink = useRef<string | null>(null);
+  const captureInFlight = useRef(false);
+  const requestPage = useRef<() => void>(() => {});
   const mounted = useRef(true);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gesture = useRef<Gesture | null>(null);
@@ -171,49 +161,6 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
     };
   }, [menuId]);
 
-  const selectMode = (next: LaunchMode) => {
-    if (next === mode) return;
-    setMode(next);
-    setError('');
-    setEmbeddedFailed(false);
-    try {
-      localStorage.setItem(MODE_KEY, next);
-    } catch {
-      // The selection remains usable for this reader instance.
-    }
-  };
-
-  const launchNative = async () => {
-    const url = link && normalizeChatGPTConversationLink(link);
-    if (!url || busy) return;
-    setBusy(true);
-    setError('');
-    setEmbeddedFailed(false);
-    try {
-      // Android opens the validated URL in the official app, not in a browser.
-      // Voice and screen sharing are started manually by the user there.
-      const result = await invoke<{ success: boolean }>('plugin:native-bridge|open_external_url', {
-        payload: { url, chatgptEmbedded: 'nativeApp', chatgptSession: menuId },
-      });
-      if (!result.success) throw new Error('Could not open the native app');
-      if (!mounted.current) return;
-      embeddedLink.current = null;
-      setOpen(false);
-      setEditing(false);
-    } catch {
-      if (mounted.current) {
-        setOpen(true);
-        setError(
-          _(
-            'Could not open this linked conversation in the official ChatGPT app. You can switch back to Embedded ChatGPT.',
-          ),
-        );
-      }
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
-  };
-
   const launchEmbedded = async () => {
     const url = link && normalizeChatGPTConversationLink(link);
     if (!url || busy) return;
@@ -259,9 +206,12 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
     }
   };
 
-  const shareCurrentPage = async () => {
+  const shareCurrentPage = async (fromToolbar = false) => {
     const url = link && normalizeChatGPTConversationLink(link);
-    if (!url || busy || !getPageRegion) return;
+    if (!url || busy || captureInFlight.current || !getPageRegion) return;
+    // Toolbar requests must belong to the already-open linked reader session.
+    if (fromToolbar && embeddedLink.current !== url) return;
+    captureInFlight.current = true;
     setBusy(true);
     setError('');
     setOpen(false);
@@ -281,7 +231,7 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
       const result = await invoke<{ success: boolean }>('plugin:native-bridge|open_external_url', {
         payload: {
           url,
-          chatgptEmbedded: 'preparePage',
+          chatgptEmbedded: fromToolbar ? 'attachPage' : 'preparePage',
           chatgptSession: menuId,
           chatgptPageRegion: region,
           ...(launcherRect() ? { chatgptAnchor: launcherRect() } : {}),
@@ -304,12 +254,34 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
         );
       }
     } finally {
+      captureInFlight.current = false;
       if (mounted.current) {
         setCaptureHidden(false);
         setBusy(false);
       }
     }
   };
+
+  // Listen only to our own native toolbar. Never queue a page capture across books.
+  requestPage.current = () => void shareCurrentPage(true);
+  useEffect(() => {
+    let subscribed = true;
+    let listener: PluginListener | undefined;
+    void addPluginListener<{ session: string }>('native-bridge', 'chatgpt-page-request', (event) => {
+      if (subscribed && mounted.current && event.session === menuId && embeddedLink.current) {
+        requestPage.current();
+      }
+    })
+      .then((registered) => {
+        if (subscribed) listener = registered;
+        else void registered.unregister().catch(() => {});
+      })
+      .catch(() => {});
+    return () => {
+      subscribed = false;
+      if (listener) void listener.unregister().catch(() => {});
+    };
+  }, [menuId]);
 
   useEffect(() => {
     let current = true;
@@ -372,8 +344,7 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
       return;
     }
     if (link) {
-      if (mode === 'native') void launchNative();
-      else void launchEmbedded();
+      void launchEmbedded();
     } else {
       setOpen(true);
       edit();
@@ -557,48 +528,6 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
             </div>
           ) : (
             <div className='mt-2 space-y-2'>
-              <fieldset className='space-y-2' disabled={busy}>
-                <legend className='text-base-content/70 mb-1 text-xs'>{_('Companion mode')}</legend>
-                <label className='border-base-300 flex cursor-pointer items-center gap-3 rounded-xl border p-3'>
-                  <input
-                    type='radio'
-                    name={menuId + '-launch-mode'}
-                    className='radio radio-sm'
-                    checked={mode === 'embedded'}
-                    onChange={() => selectMode('embedded')}
-                  />
-                  <span className='flex min-w-0 flex-col'>
-                    <span className='text-sm font-medium'>{_('Embedded ChatGPT')}</span>
-                    <span className='text-base-content/70 text-xs'>
-                      {_('Reader-controlled floating panel')}
-                    </span>
-                  </span>
-                </label>
-                <label className='border-base-300 flex cursor-pointer items-center gap-3 rounded-xl border p-3'>
-                  <input
-                    type='radio'
-                    name={menuId + '-launch-mode'}
-                    className='radio radio-sm'
-                    checked={mode === 'native'}
-                    onChange={() => selectMode('native')}
-                  />
-                  <span className='flex min-w-0 flex-col'>
-                    <span className='text-sm font-medium'>
-                      {_('Live page awareness (experimental)')}
-                    </span>
-                    <span className='text-base-content/70 text-xs'>
-                      {_('Official ChatGPT app with screen sharing')}
-                    </span>
-                  </span>
-                </label>
-                {mode === 'native' && (
-                  <p className='text-base-content/70 px-1 text-xs'>
-                    {_(
-                      'Tap the AI button to open your linked chat in the official app. Start voice and Share screen there, then select Readest Live Lab. Use Samsung pop-up view if the app opens full screen.',
-                    )}
-                  </p>
-                )}
-              </fieldset>
               <div className='border-base-300 flex items-center justify-between gap-2 border-t pt-2'>
                 <p className='text-base-content/70 text-xs'>
                   {loaded
@@ -628,7 +557,7 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
                   <Link2 aria-hidden='true' className='size-4' /> {_('Link conversation')}
                 </button>
               )}
-              {mode === 'embedded' && getPageRegion && (
+              {getPageRegion && (
                 <div className='border-base-300 space-y-1.5 border-t pt-2'>
                   <button
                     type='button'
@@ -640,7 +569,7 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
                     {_('Share current page with ChatGPT')}
                   </button>
                   <p className='text-base-content/70 px-1 text-xs'>
-                    {_('Prepares an image of the current page. In ChatGPT, tap + to attach it.')}
+                    {_('Capture the page for the linked chat. You can also use the page icon in its toolbar.')}
                   </p>
                 </div>
               )}

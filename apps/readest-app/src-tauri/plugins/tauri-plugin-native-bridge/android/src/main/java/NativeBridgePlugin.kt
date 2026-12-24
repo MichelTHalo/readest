@@ -1638,7 +1638,9 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                                 closeEmbeddedChatGPT()
                                 stopLiveAudio(notify = true)
                                 companionVoiceRecognizer?.close()
-                                embeddedChatGPT = EmbeddedChatGPTPanel(activity, target, session).also {
+                                embeddedChatGPT = EmbeddedChatGPTPanel(activity, target, session) {
+                                    requestChatGPTPage(session)
+                                }.also {
                                     it.setLauncherAnchor(launcherAnchor(args.chatgptAnchor))
                                     it.show()
                                 }
@@ -1649,7 +1651,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                             invoke.reject("Embedded ChatGPT requires a compatible Android System WebView")
                         }
                     }
-                    "preparePage" -> {
+                    "preparePage", "attachPage" -> {
                         val region = args.chatgptPageRegion
                         if (region == null) {
                             invoke.reject("Expected the visible book region")
@@ -1657,12 +1659,20 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                         }
                         try {
                             val current = embeddedChatGPT
+                            // A native toolbar action may never reopen a closed or different chat.
+                            if (args.chatgptEmbedded == "attachPage" &&
+                                (current == null || !current.isOpen || current.session != session || current.target != target)) {
+                                invoke.reject("The linked ChatGPT panel changed")
+                                return@runOnUiThread
+                            }
                             val destination = if (current != null && current.isOpen &&
                                 current.session == session && current.target == target) current else {
                                 closeEmbeddedChatGPT()
                                 stopLiveAudio(notify = true)
                                 companionVoiceRecognizer?.close()
-                                EmbeddedChatGPTPanel(activity, target, session).also {
+                                EmbeddedChatGPTPanel(activity, target, session) {
+                                    requestChatGPTPage(session)
+                                }.also {
                                     it.show()
                                     embeddedChatGPT = it
                                 }
@@ -1731,6 +1741,12 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         } catch (_: Exception) {
             invoke.reject("Could not open the linked conversation in the official ChatGPT app")
         }
+    }
+
+    private fun requestChatGPTPage(session: String): Boolean {
+        if (!hasListener("chatgpt-page-request")) return false
+        triggerEvent("chatgpt-page-request", JSObject().apply { put("session", session) })
+        return true
     }
 
     private fun launcherAnchor(region: CaptureWebviewRegionArgs?): Rect? {

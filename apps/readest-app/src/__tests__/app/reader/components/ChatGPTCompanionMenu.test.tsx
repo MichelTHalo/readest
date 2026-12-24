@@ -6,11 +6,13 @@ import { bookChatGPTLinkKey } from '@/services/companion/chatgptLink';
 const mocks = vi.hoisted(() => ({
   links: new Map<string, string>(),
   invoke: vi.fn(),
+  listeners: new Set<(event: { session: string }) => void>(),
+  listen: vi.fn(),
   translate: (value: string) => value,
 }));
 
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => mocks.translate }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke, addPluginListener: mocks.listen }));
 vi.mock('@/utils/bridge', () => ({
   getSecureItem: async ({ key }: { key: string }) => ({ value: mocks.links.get(key) }),
   setSecureItem: async ({ key, value }: { key: string; value: string }) => {
@@ -30,6 +32,12 @@ beforeEach(() => {
   mocks.links.clear();
   localStorage.clear();
   mocks.invoke.mockReset();
+  mocks.listeners.clear();
+  mocks.listen.mockReset();
+  mocks.listen.mockImplementation(async (_plugin, _event, callback) => {
+    mocks.listeners.add(callback);
+    return { unregister: async () => { mocks.listeners.delete(callback); } };
+  });
   mocks.invoke.mockResolvedValue({ success: true });
 });
 afterEach(cleanup);
@@ -409,69 +417,52 @@ it('resets a saved launcher position to the bottom-right default without launchi
   expect(mocks.invoke).not.toHaveBeenCalled();
 });
 
-it('launches the exact saved project conversation in the official app only after the native mode is selected', async () => {
-  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
-  renderBook('first-book', () => ({ x: 0, y: 0, width: 300, height: 600 }));
-  await openMenu();
-  const nativeMode = screen.getByRole<HTMLInputElement>('radio', { name: /Live page awareness/ });
-  expect(nativeMode.checked).toBe(false);
-  fireEvent.click(nativeMode);
-  expect(nativeMode.checked).toBe(true);
-  expect(screen.queryByRole('button', { name: 'Share current page with ChatGPT' })).toBeNull();
-  expect(mocks.invoke).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'Close AI companion options' }));
-  fireEvent.click(await shortcut());
-  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1));
-  expect(mocks.invoke.mock.calls[0]).toEqual([
-    'plugin:native-bridge|open_external_url',
-    {
-      payload: { url: firstChat, chatgptEmbedded: 'nativeApp', chatgptSession: expect.any(String) },
-    },
-  ]);
-});
-
-it('remembers the chosen mode on a different book without reusing the old book link', async () => {
-  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
-  mocks.links.set(bookChatGPTLinkKey('second-book'), otherChat);
-  const first = renderBook('first-book');
-  await openMenu();
-  fireEvent.click(screen.getByRole('radio', { name: /Live page awareness/ }));
-  first.unmount();
-  renderBook('second-book');
-  fireEvent.click(await shortcut());
-  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1));
-  expect(mocks.invoke.mock.calls[0]).toEqual([
-    'plugin:native-bridge|open_external_url',
-    {
-      payload: { url: otherChat, chatgptEmbedded: 'nativeApp', chatgptSession: expect.any(String) },
-    },
-  ]);
-});
-
-it('reports a native launch failure and lets the reader switch back without opening a generic chat', async () => {
+it('ignores the old native mode preference and returns to the embedded linked chat', async () => {
   mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
   localStorage.setItem('readest-companion-launch-mode-v1', 'native');
-  mocks.invoke.mockRejectedValueOnce(new Error('No eligible activity'));
-  renderBook('first-book');
-  fireEvent.click(await shortcut());
-  expect((await screen.findByRole('alert')).textContent).toContain(
-    'Could not open this linked conversation',
-  );
-  expect(mocks.invoke).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole('radio', { name: /Embedded ChatGPT/ }));
+  renderBook('first-book', () => ({ x: 0, y: 0, width: 300, height: 600 }));
+  await openMenu();
+  expect(screen.queryByText('Live page awareness (experimental)')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Share current page with ChatGPT' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Close AI companion options' }));
   fireEvent.click(await shortcut());
-  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(3));
-  expect(mocks.invoke.mock.calls[2]![1].payload).toMatchObject({
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
+  expect(mocks.invoke.mock.calls[1]![1].payload).toMatchObject({
     url: firstChat,
     chatgptEmbedded: 'open',
   });
 });
 
-it('does not launch an unlinked native conversation', async () => {
-  localStorage.setItem('readest-companion-launch-mode-v1', 'native');
-  renderBook('unlinked');
+it('captures the current reader region through the native page button, in the same chat', async () => {
+  const region = { x: 0, y: 20, width: 340, height: 600 };
+  const getRegion = vi.fn(() => region);
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  renderBook('first-book', getRegion);
   fireEvent.click(await shortcut());
-  expect(await screen.findByLabelText('Private conversation URL')).toBeTruthy();
-  expect(mocks.invoke).not.toHaveBeenCalled();
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
+  const previous = mocks.invoke.mock.calls[1]![1].payload;
+  for (const callback of mocks.listeners) callback({ session: 'a-different-book' });
+  expect(getRegion).not.toHaveBeenCalled();
+  for (const callback of mocks.listeners) callback({ session: previous.chatgptSession });
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(3));
+  expect(mocks.invoke.mock.calls[2]![1].payload).toEqual({
+    ...previous,
+    chatgptEmbedded: 'attachPage',
+    chatgptPageRegion: region,
+  });
+  expect(getRegion).toHaveBeenCalledTimes(1);
+});
+
+it('does not allow queued toolbar requests to capture a different book after unmount', async () => {
+  mocks.links.set(bookChatGPTLinkKey('first-book'), firstChat);
+  const getRegion = vi.fn(() => ({ x: 0, y: 0, width: 300, height: 600 }));
+  const first = renderBook('first-book', getRegion);
+  fireEvent.click(await shortcut());
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
+  const previous = mocks.invoke.mock.calls[1]![1].payload;
+  const oldCallbacks = [...mocks.listeners];
+  first.unmount();
+  for (const callback of oldCallbacks) callback({ session: previous.chatgptSession });
+  expect(getRegion).not.toHaveBeenCalled();
+  expect(mocks.invoke.mock.calls).toHaveLength(3);
 });

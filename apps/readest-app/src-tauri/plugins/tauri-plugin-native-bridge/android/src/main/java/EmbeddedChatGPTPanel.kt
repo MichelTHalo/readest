@@ -25,6 +25,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
+import android.util.Base64
 import android.provider.Settings
 import android.text.SpannableString
 import android.text.Spanned
@@ -78,6 +79,7 @@ internal class EmbeddedChatGPTPanel(
     private val activity: Activity,
     val target: URI,
     val session: String,
+    private val onRequestPage: () -> Boolean,
 ) {
     private val root = activity.findViewById<FrameLayout>(android.R.id.content)
     private val panel = FrameLayout(activity)
@@ -88,6 +90,7 @@ internal class EmbeddedChatGPTPanel(
     private lateinit var minimize: ImageButton
     private lateinit var expand: ImageButton
     private lateinit var more: ImageButton
+    private lateinit var sharePage: ImageButton
     private lateinit var panelShape: GradientDrawable
     private val dark = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
         Configuration.UI_MODE_NIGHT_YES
@@ -116,6 +119,7 @@ internal class EmbeddedChatGPTPanel(
     private var pageCaptureGeneration = 0L
     private var pageCapturePending: Long? = null
     private var stagedPage: File? = null
+    private var pageOfferPending = false
     private val attachedPages = mutableListOf<File>()
     private var pageChooser: ValueCallback<Array<Uri>>? = null
     private var pagePreview: AlertDialog? = null
@@ -268,6 +272,7 @@ internal class EmbeddedChatGPTPanel(
                 gravity = Gravity.CENTER_VERTICAL
             })
             title.gravity = Gravity.CENTER_VERTICAL
+            sharePage = button(Control.PAGE, "Share current book page") { requestPageCapture() }
             minimize = button(Control.MINIMIZE, "Minimize without closing") {
                 if (minimized) restore() else {
                     minimized = true
@@ -300,7 +305,7 @@ internal class EmbeddedChatGPTPanel(
         }
     }
 
-    private enum class Control { RESIZE, MINIMIZE, RESTORE, EXPAND, COMPACT, MORE, CLOSE }
+    private enum class Control { RESIZE, PAGE, MINIMIZE, RESTORE, EXPAND, COMPACT, MORE, CLOSE }
 
     private fun icon(control: Control): Drawable = object : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -325,6 +330,12 @@ internal class EmbeddedChatGPTPanel(
                     line(5f, 5f, 5f, 12f)
                     line(19f, 19f, 12f, 19f)
                     line(19f, 19f, 19f, 12f)
+                }
+                Control.PAGE -> {
+                    canvas.drawRoundRect(4f, 3f, 20f, 21f, 2f, 2f, paint)
+                    line(8f, 8f, 16f, 8f)
+                    line(8f, 12f, 16f, 12f)
+                    line(8f, 16f, 13f, 16f)
                 }
                 Control.MINIMIZE -> line(6f, 12f, 18f, 12f)
                 Control.RESTORE -> {
@@ -374,10 +385,21 @@ internal class EmbeddedChatGPTPanel(
         }
     }
 
+    private fun requestPageCapture() {
+        if (!open || !foreground || minimized || pageCapturePending != null ||
+            pageOfferPending || pageChooser != null) return
+        if (!isLinkedConversationVisible()) {
+            toast("Open the linked book conversation before sharing a page.")
+            return
+        }
+        if (!onRequestPage()) toast("The reader is not ready. Reopen the ChatGPT panel and try again.")
+    }
+
     private fun showPanelOptions() {
         if (!open || !foreground || minimized) return
         val menu = PopupMenu(activity, more)
-        menu.menu.add(0, 1, 0, "Return to linked conversation")
+        menu.menu.add(0, 4, 0, "Share current book page")
+        menu.menu.add(0, 1, 1, "Return to linked conversation")
         menu.menu.add(0, 2, 1, "Test microphone")
         menu.menu.add(0, 3, 2, if (hasRememberedMicrophone()) "Microphone: remembered" else "Microphone: ask each time")
         menu.setOnMenuItemClickListener { item ->
@@ -389,6 +411,7 @@ internal class EmbeddedChatGPTPanel(
                 }
                 2 -> confirmMicrophoneProbe()
                 3 -> showMicrophonePreference()
+                4 -> requestPageCapture()
             }
             true
         }
@@ -465,6 +488,7 @@ internal class EmbeddedChatGPTPanel(
         web.importantForAccessibility = if (minimized)
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         grip.visibility = if (minimized) View.GONE else View.VISIBLE
+        sharePage.visibility = if (minimized || normalWidth < dp(280)) View.GONE else View.VISIBLE
         expand.visibility = if (minimized) View.GONE else View.VISIBLE
         more.visibility = if (minimized) View.GONE else View.VISIBLE
         title.setPadding(if (minimized) dp(14) else 0, 0, 0, 0)
@@ -485,7 +509,7 @@ internal class EmbeddedChatGPTPanel(
     }
 
     fun beginPageCapture(): Long? {
-        if (!open || !foreground || pageCapturePending != null || pageChooser != null ||
+        if (!open || !foreground || pageCapturePending != null || pageOfferPending || pageChooser != null ||
             micRequest != null || attachedPages.size >= 20) return null
         // A newly requested capture must never fall back to an older page.
         stagedPage?.delete()
@@ -517,8 +541,57 @@ internal class EmbeddedChatGPTPanel(
         stagedPage?.delete()
         stagedPage = file
         restore()
-        toast("Page captured, not sent. In ChatGPT, tap +, then add photos or files. Choose Attach page to confirm.")
+        offerPageToComposer(file)
         return true
+    }
+
+    /**
+     * Only after an explicit reader/toolbar action: try the site's normal
+     * file input, with a bounded in-memory JPEG. Do not invoke private APIs,
+     * click Send, reload the conversation, or give the WebView broader
+     * filesystem access. The website ultimately controls its attachment UI.
+     */
+    private fun offerPageToComposer(file: File) {
+        fun fallback(reason: String) {
+            toast("$reason Page captured, not sent. In ChatGPT, tap + and add photos or files.")
+        }
+        if (!isLinkedConversationVisible()) {
+            fallback("Open the linked conversation first.")
+            return
+        }
+        if (file.length() !in 1L..1_500_000L) {
+            fallback("The page is too large for direct attachment.")
+            return
+        }
+        val encoded = runCatching { Base64.encodeToString(file.readBytes(), Base64.NO_WRAP) }.getOrNull()
+        if (encoded == null) {
+            fallback("Could not read the captured image.")
+            return
+        }
+        pageOfferPending = true
+        // A late callback from a closed or replaced panel must not change
+        // the next page's state. The staged file remains available for manual
+        // attachment if the website does not show a preview.
+        val complete: (String?) -> Unit = { result ->
+            if (open && stagedPage === file && pageOfferPending) {
+                pageOfferPending = false
+                if (foreground) {
+                    when (result) {
+                        "\"offered\"", "\"paste-offered\"" -> toast("Page offered to ChatGPT. Check for its attachment preview. Not sent.")
+                        "\"wrong-chat\"" -> fallback("The linked chat changed.")
+                        "\"busy-input\"" -> fallback("ChatGPT already has a file selected.")
+                        "\"no-input\"" -> fallback("ChatGPT did not expose an attachment input.")
+                        else -> fallback("Direct attachment was not confirmed.")
+                    }
+                }
+            }
+        }
+        try {
+            web.evaluateJavascript(ChatGPTPageAttachmentScript.build(target, encoded)) { result -> complete(result) }
+            web.postDelayed({ complete(null) }, 3500L)
+        } catch (_: Exception) {
+            complete(null)
+        }
     }
 
     private fun isLinkedConversationVisible(): Boolean {
@@ -543,7 +616,7 @@ internal class EmbeddedChatGPTPanel(
             it in setOf("", "*/*", "image/*", "image/jpeg", "image/jpg", ".jpg", ".jpeg")
         }
         if (file == null || !file.isFile || !isLinkedConversationVisible() || !acceptsJpeg ||
-            params.isCaptureEnabled || params.mode !in setOf(WebChromeClient.FileChooserParams.MODE_OPEN,
+            pageOfferPending || params.isCaptureEnabled || params.mode !in setOf(WebChromeClient.FileChooserParams.MODE_OPEN,
                 WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) || pageChooser != null) {
             callback.onReceiveValue(null)
             if (open && foreground) {
@@ -992,6 +1065,7 @@ internal class EmbeddedChatGPTPanel(
         stopMicIndicator()
         cancelPageChooser()
         pageCapturePending = null
+        pageOfferPending = false
         stagedPage?.delete()
         stagedPage = null
         attachedPages.forEach { it.delete() }
