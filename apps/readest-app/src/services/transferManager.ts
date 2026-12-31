@@ -683,9 +683,22 @@ class TransferManager {
     }
 
     if (transfer.type === 'upload') {
-      await this.appService!.uploadBook(book, progressHandler);
-      book.uploadedAt = Date.now();
-      await this.updateBook!(book);
+      const uploadingBook = { ...book };
+      await this.appService!.uploadBook(uploadingBook, progressHandler);
+      const uploadedAt = uploadingBook.uploadedAt ?? Date.now();
+      const latest = this.getLibrary!().find((b) => b.hash === book.hash);
+      // The upload awaits network I/O; a page turn or delete can happen before
+      // it returns. Never replace the current library row with an old snapshot.
+      if (!latest || latest.deletedAt) return;
+      await this.updateBook!({
+        ...latest,
+        uploadedAt,
+        updatedAt: Math.max(latest.updatedAt, uploadedAt),
+        downloadedAt: latest.downloadedAt ?? uploadingBook.downloadedAt,
+        coverDownloadedAt: uploadingBook.coverDownloadedAt ?? latest.coverDownloadedAt,
+        liveLabPendingUploadAt: uploadedAt,
+        liveLabCloudUploadSuppressed: false,
+      });
     } else if (transfer.type === 'download') {
       const settings = useSettingsStore.getState().settings;
       let downloaded = false;
@@ -709,7 +722,16 @@ class TransferManager {
       await this.updateBook!(book);
     } else if (transfer.type === 'delete') {
       await this.appService!.deleteBook(book, 'cloud');
-      await this.updateBook!(book);
+      const latest = this.getLibrary!().find((b) => b.hash === book.hash);
+      if (latest) {
+        await this.updateBook!({
+          ...latest,
+          uploadedAt: null,
+          updatedAt: Math.max(latest.updatedAt, Date.now()),
+          liveLabPendingUploadAt: undefined,
+          liveLabCloudUploadSuppressed: true,
+        });
+      }
     }
   }
 

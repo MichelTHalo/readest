@@ -4,11 +4,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ImagePlus, Link2, RotateCcw, Settings2, Sparkles, X } from 'lucide-react';
 import { addPluginListener, invoke, type PluginListener } from '@tauri-apps/api/core';
 import { useTranslation } from '@/hooks/useTranslation';
-import { clearSecureItem, getSecureItem, setSecureItem } from '@/utils/bridge';
-import {
-  bookChatGPTLinkKey,
-  normalizeChatGPTConversationLink,
-} from '@/services/companion/chatgptLink';
+import { normalizeChatGPTConversationLink } from '@/services/companion/chatgptLink';
+import { useBookChatGPTLink } from '@/services/companion/useBookChatGPTLink';
 
 const BUTTON_SIZE = 56;
 const EDGE = 8;
@@ -66,10 +63,8 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
   const _ = useTranslation();
   const menuId = useId();
   const inputId = useId();
-  const storageKey = bookChatGPTLinkKey(bookHash);
   const [open, setOpen] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [link, setLink] = useState<string | null>(null);
+  const { loaded, link, loadFailed, saveLink } = useBookChatGPTLink(bookHash);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -267,11 +262,15 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
   useEffect(() => {
     let subscribed = true;
     let listener: PluginListener | undefined;
-    void addPluginListener<{ session: string }>('native-bridge', 'chatgpt-page-request', (event) => {
-      if (subscribed && mounted.current && event.session === menuId && embeddedLink.current) {
-        requestPage.current();
-      }
-    })
+    void addPluginListener<{ session: string }>(
+      'native-bridge',
+      'chatgpt-page-request',
+      (event) => {
+        if (subscribed && mounted.current && event.session === menuId && embeddedLink.current) {
+          requestPage.current();
+        }
+      },
+    )
       .then((registered) => {
         if (subscribed) listener = registered;
         else void registered.unregister().catch(() => {});
@@ -284,27 +283,8 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
   }, [menuId]);
 
   useEffect(() => {
-    let current = true;
-    void getSecureItem({ key: storageKey })
-      .then((result) => {
-        if (!current) return;
-        if (result.error) throw new Error('Could not read the saved link');
-        const saved = result.value ? normalizeChatGPTConversationLink(result.value) : null;
-        setLink(saved);
-        if (result.value && !saved)
-          setError(_('The saved ChatGPT link is invalid. Link the conversation again.'));
-        setLoaded(true);
-      })
-      .catch(() => {
-        if (current) {
-          setError(_('Could not load your saved ChatGPT link.'));
-          setLoaded(true);
-        }
-      });
-    return () => {
-      current = false;
-    };
-  }, [storageKey, _]);
+    if (loadFailed) setError(_('Could not load your saved ChatGPT link.'));
+  }, [loadFailed, _]);
 
   const edit = () => {
     closeEmbedded();
@@ -362,9 +342,7 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
     setBusy(true);
     setError('');
     try {
-      const result = await setSecureItem({ key: storageKey, value: valid, deviceBound: true });
-      if (!result.success) throw new Error('Could not save the link');
-      setLink(valid);
+      await saveLink(valid);
       setEditing(false);
       setOpen(false);
     } catch {
@@ -378,9 +356,7 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
     setBusy(true);
     setError('');
     try {
-      const result = await clearSecureItem({ key: storageKey });
-      if (!result.success) throw new Error('Could not remove the link');
-      setLink(null);
+      await saveLink(null);
       setDraft('');
       setEditing(false);
     } catch {
@@ -569,7 +545,9 @@ export default function ChatGPTCompanionMenu({ bookHash, bookTitle, getPageRegio
                     {_('Share current page with ChatGPT')}
                   </button>
                   <p className='text-base-content/70 px-1 text-xs'>
-                    {_('Capture the page for the linked chat. You can also use the page icon in its toolbar.')}
+                    {_(
+                      'Capture the page for the linked chat. You can also use the page icon in its toolbar.',
+                    )}
                   </p>
                 </div>
               )}

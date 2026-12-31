@@ -148,6 +148,10 @@ export interface Book {
   fileSyncDeletionRequestedAt?: number | null;
 
   uploadedAt?: number | null;
+  // Device-local acknowledgement marker for a completed Live Lab upload.
+  liveLabPendingUploadAt?: number;
+  // An explicit cloud-only removal must not be undone by automatic upload.
+  liveLabCloudUploadSuppressed?: boolean;
   downloadedAt?: number | null;
   coverDownloadedAt?: number | null;
   // Field-level LWW timestamp for the cover, so a page-turn that wins whole-row

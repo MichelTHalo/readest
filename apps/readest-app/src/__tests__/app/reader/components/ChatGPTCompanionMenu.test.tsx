@@ -11,6 +11,19 @@ const mocks = vi.hoisted(() => ({
   translate: (value: string) => value,
 }));
 
+// Existing menu tests cover the signed-out/device-local experience. The
+// signed-in cloud path has its own account-sync tests.
+vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('@/store/settingsStore', () => ({
+  useSettingsStore: (select: (state: { settings: object }) => unknown) => select({ settings: {} }),
+}));
+vi.mock('@/services/sync/replicaSync', () => ({
+  getReplicaSync: () => null,
+  subscribeReplicaSyncReady: () => () => {},
+}));
+vi.mock('@/libs/replicaSyncClient', () => ({ ReplicaSyncClient: class {} }));
+vi.mock('@/services/sync/syncCategories', () => ({ isSyncCategoryEnabled: () => false }));
+vi.mock('@/utils/access', () => ({ getUserID: async () => null }));
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => mocks.translate }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke, addPluginListener: mocks.listen }));
 vi.mock('@/utils/bridge', () => ({
@@ -36,7 +49,11 @@ beforeEach(() => {
   mocks.listen.mockReset();
   mocks.listen.mockImplementation(async (_plugin, _event, callback) => {
     mocks.listeners.add(callback);
-    return { unregister: async () => { mocks.listeners.delete(callback); } };
+    return {
+      unregister: async () => {
+        mocks.listeners.delete(callback);
+      },
+    };
   });
   mocks.invoke.mockResolvedValue({ success: true });
 });

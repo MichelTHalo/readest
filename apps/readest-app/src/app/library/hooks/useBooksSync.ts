@@ -27,6 +27,7 @@ import {
 } from '@/app/library/utils/libraryUtils';
 import { getBookChangedAt, getPrimaryLanguage, pickFresherGroup } from '@/utils/book';
 import { isAudiobook, parseAbsFilePath } from '@/utils/audiobook';
+import { useWindowActiveChanged } from '@/app/reader/hooks/useWindowActiveChanged';
 
 export const useBooksSync = () => {
   const _ = useTranslation();
@@ -58,6 +59,8 @@ export const useBooksSync = () => {
       .filter(
         (book) =>
           !book.syncedAt ||
+          (book.uploadedAt ?? 0) > (book.syncedAt ?? 0) ||
+          !!book.liveLabPendingUploadAt ||
           lastSyncedAtBooks < getBookChangedAt(book) ||
           lastSyncedAtBooks < (book.deletedAt ?? 0),
       )
@@ -193,10 +196,32 @@ export const useBooksSync = () => {
     handleAutoSyncRef.current = handleAutoSync;
   }, [handleAutoSync]);
 
+  // A tablet may stay on the library while the phone uploads a book. Refresh
+  // on return, reconnect and while the library is visible; pull on resume even
+  // if no local book changed. Avoid touching the existing manual sync handler.
+  const refreshInBackground = () => {
+    if (!appService?.isMobile || !user || !useSyncInited || !libraryLoaded) return;
+    // Try the pull first: it repairs an empty tablet even when the local
+    // push lane has already run. Afterwards retry pending local uploads.
+    void pullLibrary().finally(handleAutoSync);
+  };
+  useWindowActiveChanged((active) => {
+    if (active) refreshInBackground();
+  });
+  const refreshRef = useRef(refreshInBackground);
+  refreshRef.current = refreshInBackground;
   useEffect(() => {
-    if (!user) return;
-    handleAutoSync();
-  }, [user, library, handleAutoSync]);
+    if (!appService?.isMobile || !user || !libraryLoaded || !useSyncInited) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') refreshRef.current();
+    };
+    const interval = setInterval(refresh, 30_000);
+    window.addEventListener('online', refresh);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('online', refresh);
+    };
+  }, [appService?.isMobile, user, libraryLoaded, useSyncInited]);
 
   const pushLibrary = useCallback(async () => {
     if (!user) return;
@@ -206,10 +231,20 @@ export const useBooksSync = () => {
     }
   }, [user, syncBooks, getNewBooks]);
 
+  const initialMobilePull = useRef<string | null>(null);
   useEffect(() => {
     if (!user || !useSyncInited || !libraryLoaded) return;
-    pullLibrary();
-  }, [user, useSyncInited, libraryLoaded, pullLibrary]);
+    // One full catalogue refresh repairs a watermark left behind by the
+    // pre-Live-Lab upload/index race; subsequent pulls are incremental.
+    const full = !!appService?.isMobile && initialMobilePull.current !== user.id;
+    if (full) initialMobilePull.current = user.id;
+    void pullLibrary(full);
+  }, [user, useSyncInited, libraryLoaded, pullLibrary, appService?.isMobile]);
+
+  useEffect(() => {
+    if (!user) return;
+    handleAutoSync();
+  }, [user, library, handleAutoSync]);
 
   const updateLibrary = useCallback(async () => {
     if (!syncedBooks?.length) return;
@@ -263,6 +298,30 @@ export const useBooksSync = () => {
           matchingBook.updatedAt >= oldBook.updatedAt
             ? { ...oldBook, ...matchingBook, syncedAt: Date.now() }
             : { ...matchingBook, ...oldBook, syncedAt: Date.now() };
+        const pendingUpload =
+          oldBook.liveLabPendingUploadAt ??
+          (oldBook.uploadedAt &&
+          !matchingBook.uploadedAt &&
+          !matchingBook.deletedAt &&
+          oldBook.updatedAt >= matchingBook.updatedAt &&
+          !oldBook.liveLabCloudUploadSuppressed
+            ? oldBook.uploadedAt
+            : undefined);
+        if (pendingUpload) {
+          if (matchingBook.deletedAt || (matchingBook.uploadedAt ?? 0) >= pendingUpload) {
+            mergedBook.liveLabPendingUploadAt = undefined;
+          } else {
+            // A metadata-only row is not proof that a finished file upload
+            // reached the cloud index. Preserve the marker and retry the row.
+            mergedBook.uploadedAt = pendingUpload;
+            mergedBook.updatedAt = Math.max(
+              mergedBook.updatedAt,
+              pendingUpload,
+              matchingBook.updatedAt + 1,
+            );
+            mergedBook.liveLabPendingUploadAt = pendingUpload;
+          }
+        }
         // Status is resolved by its own timestamp, independent of the row's
         // updatedAt (which page-turn progress dominates) — see #4634.
         const status = pickFresherReadingStatus(oldBook, matchingBook);

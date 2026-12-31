@@ -1,3 +1,4 @@
+import { shouldAdoptReadingPosition } from '@/services/companion/readingPositionSync';
 import { mergeTTSPacks } from '@/utils/ttsPacks';
 import { useCallback, useEffect, useRef } from 'react';
 import { useAuth } from '@/context/AuthContext';
@@ -61,7 +62,7 @@ export const useProgressSync = (bookKey: string) => {
   const stylesheetsUpdatedAt = useReaderStore(
     (s) => s.getViewSettings(bookKey)?.userStylesheetsUpdatedAt,
   );
-  const { envConfig } = useEnv();
+  const { envConfig, appService } = useEnv();
   const { settings } = useSettingsStore();
   const { syncedConfigs, syncConfigs } = useSync(bookKey);
   const { user } = useAuth();
@@ -82,6 +83,7 @@ export const useProgressSync = (bookKey: string) => {
   const pullRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingPush = useRef<Promise<void>>(Promise.resolve());
   const pendingFlush = useRef<Promise<void> | null>(null);
+  const lastLocalReadingChange = useRef(Date.now());
 
   const clearPendingPullRetry = () => {
     if (pullRetryTimer.current !== null) {
@@ -266,6 +268,9 @@ export const useProgressSync = (bookKey: string) => {
     const resume = () => {
       handleAutoSync.cancel();
       pendingResumePull.current = pullInFlight.current;
+      const config = getConfig(bookKey);
+      if (config)
+        initialPullConfig.current = { location: config.location, updatedAt: config.updatedAt };
       configPulled.current = false;
       pullAttempt.current = 0;
       clearPendingPullRetry();
@@ -290,15 +295,51 @@ export const useProgressSync = (bookKey: string) => {
   // the book's own CSS is applied, which turns no page (#8245).
   useEffect(() => {
     if (!progress?.location || !user) return;
+    lastLocalReadingChange.current = Date.now();
     handleAutoSync();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [progress?.location, stylesheetsUpdatedAt]);
 
+  // The tablet may already have the book open when another device advances.
+  // Poll on the visible, idle Android reader only. Never interrupt a recent
+  // local turn or a pending save, and reuse the existing pull/retry gate.
+  const idlePullRef = useRef<() => void>(() => {});
+  idlePullRef.current = () => {
+    if (
+      !user ||
+      !progress ||
+      document.visibilityState !== 'visible' ||
+      !configPulled.current ||
+      pullInFlight.current ||
+      pendingFlush.current ||
+      handleAutoSync.pending() ||
+      Date.now() - lastLocalReadingChange.current < 15_000
+    )
+      return;
+    const location = getConfig(bookKey);
+    if (location)
+      initialPullConfig.current = { location: location.location, updatedAt: location.updatedAt };
+    configPulled.current = false;
+    pullAttempt.current = 0;
+    clearPendingPullRetry();
+    void pullWithRetry();
+  };
+  useEffect(() => {
+    if (!appService?.isMobile || !user) return;
+    const check = () => idlePullRef.current();
+    const interval = setInterval(check, 30_000);
+    window.addEventListener('online', check);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('online', check);
+    };
+  }, [appService?.isMobile, user]);
+
   // Writing-direction detection can stamp updatedAt before the first relocate.
   useEffect(() => {
     const config = getConfig(bookKey);
-    if (config && !config.updatedAt) {
-      initialPullConfig.current = { location: config.location, updatedAt: 0 };
+    if (config) {
+      initialPullConfig.current = { location: config.location, updatedAt: config.updatedAt ?? 0 };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookKey]);
@@ -453,12 +494,22 @@ export const useProgressSync = (bookKey: string) => {
         // separately just after; other config fields remain device-local.
         // TODO: general config sync via a more robust profile-based solution.
         if (remoteCFILocation) {
-          const remoteIsAhead = !configCFI || CFI.compare(configCFI, remoteCFILocation) < 0;
+          // Live Lab resumes the newest actual saved position, including an
+          // intentional rewind. An older tablet location must not win just
+          // because it is farther through the book.
+          const adoptRemote = shouldAdoptReadingPosition({
+            localLocation: configCFI,
+            remoteLocation: remoteCFILocation,
+            localSavedAt,
+            remoteSavedAt: exactConfig.updatedAt,
+            remoteIsAhead: !configCFI || CFI.compare(configCFI, remoteCFILocation) < 0,
+            readingChanged: getConfig(bookKey)?.location !== configCFI,
+          });
           // While previewing a deep-link target, do NOT yank the view to the
           // remote position — the user came here to look at a specific
           // annotation. The local config still gets updated; the next open
           // resolves to the synced position normally.
-          if (remoteIsAhead && view && !isPreviewing()) {
+          if (adoptRemote && view && !isPreviewing()) {
             view.goTo(remoteCFILocation);
             announceSynced();
           }
