@@ -138,9 +138,9 @@ const keepGoogleFontsCssOffline = (document: Document, link: HTMLLinkElement) =>
         document.head.querySelectorAll<HTMLStyleElement>('style[data-readest-font-cache]'),
       );
       const style =
-        cachedStyles.find((candidate) => candidate.dataset.readestFontCache === link.href) ??
+        cachedStyles.find((candidate) => candidate.dataset['readestFontCache'] === link.href) ??
         document.createElement('style');
-      style.dataset.readestFontCache = link.href;
+      style.dataset['readestFontCache'] = link.href;
       style.textContent = css;
       link.after(style);
     } catch {
@@ -168,7 +168,7 @@ export const mountAdditionalFonts = async (
     urls.push(...getAdditionalCJKFontUrls());
     if (!document.head.querySelector('style[data-readest-cjk-fonts]')) {
       const style = document.createElement('style');
-      style.dataset.readestCjkFonts = '';
+      style.dataset['readestCjkFonts'] = '';
       style.textContent = getAdditionalCJKFontFaces();
       document.head.appendChild(style);
     }
@@ -180,23 +180,23 @@ export const mountAdditionalFonts = async (
 
   for (const url of urls) {
     const existing = mounted.find((link) => link.getAttribute('href') === url);
-    if (existing && (!retryFailed || existing.dataset.readestFontFailed !== 'true')) continue;
+    if (existing && (!retryFailed || existing.dataset['readestFontFailed'] !== 'true')) continue;
     existing?.remove();
 
     const link = document.createElement('link');
     link.rel = 'stylesheet';
     link.href = url;
     link.crossOrigin = 'anonymous';
-    link.dataset.readestFonts = '';
+    link.dataset['readestFonts'] = '';
     link.addEventListener('error', () => {
-      link.dataset.readestFontFailed = 'true';
+      link.dataset['readestFontFailed'] = 'true';
     });
     link.addEventListener('load', () => {
       if (!link.isConnected) return;
-      delete link.dataset.readestFontFailed;
+      delete link.dataset['readestFontFailed'];
       // The live stylesheet replaces any cached fallback on a successful retry.
       Array.from(document.head.querySelectorAll<HTMLStyleElement>('style[data-readest-font-cache]'))
-        .filter((style) => style.dataset.readestFontCache === link.href)
+        .filter((style) => style.dataset['readestFontCache'] === link.href)
         .forEach((style) => style.remove());
     });
     keepGoogleFontsCssOffline(document, link);
