@@ -366,6 +366,47 @@ describe('mountAdditionalFonts', () => {
     expect(hrefs.some((h) => h.includes('fonts.googleapis.com'))).toBe(true);
   });
 
+  it('mounts the same reading font families in the main UI and in the book document', async () => {
+    const bookDoc = document.implementation.createHTMLDocument('book');
+    await mountAdditionalFonts(bookDoc);
+    await mountAdditionalFonts(document);
+    const picker = document.head.querySelector<HTMLLinkElement>('link[data-readest-fonts]')!;
+    const book = bookDoc.head.querySelector<HTMLLinkElement>('link[data-readest-fonts]')!;
+    expect(picker.href).toBe(book.href);
+    for (const name of ['Literata', 'Bitter', 'Merriweather', 'PT Serif', 'Roboto']) {
+      expect(decodeURIComponent(picker.href)).toContain(`family=${name}`);
+    }
+  });
+
+  it('does not insert duplicate stylesheets when reopening the Font panel', async () => {
+    await mountAdditionalFonts(document);
+    const first = document.head.querySelector('link[data-readest-fonts]');
+    first?.dispatchEvent(new Event('load'));
+    await mountAdditionalFonts(document, false, true);
+    expect(document.head.querySelectorAll('link[data-readest-fonts]')).toHaveLength(1);
+    expect(document.head.querySelector('link[data-readest-fonts]')).toBe(first);
+  });
+
+  it('adds CJK fonts later without duplicating basic fonts or font-face styles', async () => {
+    await mountAdditionalFonts(document);
+    await mountAdditionalFonts(document, true);
+    const count = document.head.querySelectorAll('link[data-readest-fonts]').length;
+    expect(count).toBeGreaterThan(1);
+    await mountAdditionalFonts(document, true);
+    expect(document.head.querySelectorAll('link[data-readest-fonts]')).toHaveLength(count);
+    expect(document.head.querySelectorAll('style[data-readest-cjk-fonts]')).toHaveLength(1);
+  });
+
+  it('can retry a failed font stylesheet when the device reconnects', async () => {
+    await mountAdditionalFonts(document);
+    const failed = document.head.querySelector('link[data-readest-fonts]')!;
+    failed.dispatchEvent(new Event('error'));
+    await mountAdditionalFonts(document, false, true);
+    const links = document.head.querySelectorAll('link[data-readest-fonts]');
+    expect(links).toHaveLength(1);
+    expect(links[0]).not.toBe(failed);
+  });
+
   it('should set crossOrigin on link tags', async () => {
     await mountAdditionalFonts(document);
 
@@ -494,6 +535,24 @@ describe('mountAdditionalFonts', () => {
           'font-family: Bitter',
         ),
       );
+    });
+
+    it('reuses the cached stylesheet across retries and removes it after a live load', async () => {
+      await loadOnline();
+      await vi.waitFor(() => expect(env.files.size).toBe(1));
+      const offline = await failOffline();
+      await vi.waitFor(() =>
+        expect(offline.head.querySelectorAll('style[data-readest-font-cache]')).toHaveLength(1),
+      );
+
+      await mount(offline, false, true);
+      const retried = googleLink(offline);
+      retried.dispatchEvent(new Event('error'));
+      await flush();
+      expect(offline.head.querySelectorAll('style[data-readest-font-cache]')).toHaveLength(1);
+
+      retried.dispatchEvent(new Event('load'));
+      expect(offline.head.querySelectorAll('style[data-readest-font-cache]')).toHaveLength(0);
     });
 
     it('adds nothing when no copy was kept', async () => {

@@ -26,6 +26,7 @@ import { isCJKStr } from '@/utils/lang';
 import { isTauriAppPlatform } from '@/services/environment';
 import { useResetViewSettings } from '@/hooks/useResetSettings';
 import { saveViewSettings } from '@/helpers/settings';
+import { mountAdditionalFonts } from '@/styles/fonts';
 import type { ViewSettings } from '@/types/book';
 import { SettingsPanelPanelProp } from './SettingsDialog';
 import {
@@ -106,6 +107,20 @@ const FontPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
   const { fonts: allCustomFonts, getFontFamilies } = useCustomFontStore();
   const viewSettings = getViewSettings(bookKey) || settings.globalViewSettings;
   const view = getView(bookKey);
+
+  const isCJKBook = Boolean(view?.language.isCJK);
+  useEffect(() => {
+    // Fonts loaded inside book iframes are not visible to the settings UI.
+    // Use the same font source/cache on the main document, only when needed.
+    const mountPreviews = () => {
+      void mountAdditionalFonts(document, isCJKBook, true).catch((error) =>
+        console.warn('Failed to load font previews', error),
+      );
+    };
+    mountPreviews();
+    window.addEventListener('online', mountPreviews);
+    return () => window.removeEventListener('online', mountPreviews);
+  }, [isCJKBook]);
 
   const fontFamilyOptions = [
     {

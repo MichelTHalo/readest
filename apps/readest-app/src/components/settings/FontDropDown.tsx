@@ -59,7 +59,7 @@ const FontItem: React.FC<FontItemProps> = ({ index, style, data }) => {
           )}
         </span>
         <span
-          className='line-clamp-1 overflow-visible break-all leading-loose'
+          className='line-clamp-1 min-w-0 break-all text-base font-normal leading-loose'
           style={{ fontFamily: onGetFontFamily(option.option, family) }}
           title={option.label || option.option}
         >
@@ -146,7 +146,7 @@ const FontDropdown: React.FC<DropdownProps> = ({
               fontFamily: onGetFontFamily(selectedOption.option, family ?? ''),
             }}
           >
-            {selectedOption.label}
+            {selectedOption.label || selectedOption.option}
           </span>
           <FiChevronUp size={iconSize} />
         </div>

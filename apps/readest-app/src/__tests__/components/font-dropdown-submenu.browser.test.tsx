@@ -112,3 +112,30 @@ describe('FontDropdown font search', () => {
     expect(document.querySelector('input[type="search"]')).toBeNull();
   });
 });
+
+describe('FontDropdown typeface previews', () => {
+  it('styles each choice and the current selection with its own family', async () => {
+    render(
+      <div style={{ padding: 400 }}>
+        <FontDropdown
+          family='serif'
+          selected='Literata'
+          options={[{ option: 'Literata' }, { option: 'Bitter' }]}
+          onSelect={vi.fn()}
+          onGetFontFamily={(option, family) => `'${option}', ${family}`}
+        />
+      </div>,
+    );
+    const selected = document.querySelector<HTMLSpanElement>('button.btn span')!;
+    expect(selected.style.fontFamily).toContain('Literata');
+    await page.elementLocator(document.querySelector('button.btn')!).click();
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
+    expect(rows).toHaveLength(2);
+    expect(
+      rows[0]?.querySelector<HTMLElement>('span[style*="font-family"]')?.style.fontFamily,
+    ).toContain('Literata');
+    expect(
+      rows[1]?.querySelector<HTMLElement>('span[style*="font-family"]')?.style.fontFamily,
+    ).toContain('Bitter');
+  });
+});
